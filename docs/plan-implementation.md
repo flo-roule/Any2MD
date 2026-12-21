@@ -12,6 +12,7 @@
 | [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ✅ |
 | [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ✅ |
 | [3b](#lot-3b--entrée-top-level) | Entrée top-level « Convertir en MD » (extension Nautilus) | P0 | 1j | Lot 3 | ✅ |
+| [3c](#lot-3c--progression-visuelle) | Fenêtre de progression zenity + Annuler | P1 | 1j | Lot 3b | 🔄 |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
 | [5](#lot-5--macos) | Support macOS | P1 | 2j | Lot 4 | ⬜ |
 | [6](#lot-6--pandoc-et-quality) | Pandoc + CI + Polish | P2 | 3j | Lot 5 | ⬜ |
@@ -256,6 +257,21 @@ nautilus -q
 - [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : `./install/install.sh`, `nautilus -q`, clic droit → « Convertir en MD » visible hors sous-menu (`python3-nautilus` déjà présent sur sa machine)
 
 > Revue à froid (profil puissant) : refus initial (freeze UI Nautilus, UnicodeDecodeError non gérée, absence de migration de l'ancien script) puis corrections et **contre-revue APPROUVÉE « fusionnable une fois commité »**. Correctifs : travail déporté en thread daemon avec timeout 300 s (handler retourne en ~1 ms), `errors="replace"` + ValueError attrapé, migration chirurgicale de l'ancien script Lot 3 à l'install et au uninstall, `get_background_items`, détection multi-python. 259 tests verts, test slow réel vert. Mineurs acceptés en suivi : double-clic → 2 threads (fausse notif d'erreur), thread daemon interrompu si Nautilus quitte. Limite documentée : Nautilus 43+ requis (Ubuntu 22.04 non supporté pour l'extension).
+
+---
+
+## Lot 3c — Progression visuelle (branche feat/progression-visuelle)
+
+**Objectif** : pendant la conversion, afficher une **fenêtre zenity** avec barre animée, texte « Conversion de « nom » (i/n) » et **bouton Annuler** (décision utilisateur validée). Pas de pourcentage réel (any2md n'expose pas de progression interne). Repli silencieux si zenity absent. Corrige au passage le mineur « double-clic » du Lot 3b (verrou anti-concurrence).
+
+- [x] Pilotage `zenity --progress --pulsate` via stdin depuis le thread (jamais le handler Nautilus), lignes `# …` par fichier, fermeture en fin de lot
+- [x] Bouton Annuler : any2md passe à `Popen` (kill possible), surveillance du zenity, arrêt du lot + notification « annulée », timeout 300 s préservé
+- [x] Verrou anti-concurrence (double-clic)
+- [x] Tests à mocks + stub zenity réel (JAMAIS le vrai zenity : validation visuelle par l'utilisateur)
+- [x] install.sh : mention indicative zenity ; docs alignées
+- [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : fenêtre réelle + clic Annuler
+
+> Revue à froid (profil puissant) : refus initial (zombie zenity, verrou coincé si `thread.start()` échoue, stdin non borné, petits-enfants survivants à l'Annuler, injection newline, exception silencieuse) puis corrections et **contre-revue APPROUVÉE pour commit/PR**. Durcissements : `wait()` après kill, try/except autour de `start()`, stdin non-bloquant avec abandon gracieux, `start_new_session` + `killpg` (tout le groupe tué), label assaini, filet `except Exception/BaseException` avec **mécanisme anti-zombie** (`_PROCESSUS_EN_COURS` tué et réapté dans le filet — arbitrage agent principal après observation d'un zombie sur la session utilisateur). Correctif S19 appliqué par l'agent principal (`Thread.start()` du refus « déjà en cours » protégé). 280 tests verts, zéro lancement du vrai zenity pendant les tests (shim auditeur). Limite documentée : faux timeout si un petit-enfant hérite des pipes (préexistant, S10).
 
 ---
 

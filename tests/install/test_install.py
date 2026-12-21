@@ -62,15 +62,21 @@ def run_installer(
     path_prefix: tuple = (),
     extra_env: dict | None = None,
     timeout: int = 120,
+    system_bins: tuple = SYSTEM_BINS,
 ) -> subprocess.CompletedProcess:
-    """Exécute une copie de install.sh avec HOME=faux home (stdin non-TTY)."""
+    """Exécute une copie de install.sh avec HOME=faux home (stdin non-TTY).
+
+    ``system_bins`` surcharge les répertoires système du PATH (défaut :
+    /usr/bin et /bin) — réservé aux tests qui doivent simuler l'absence
+    d'un outil précis (ex. zenity, Lot 3c).
+    """
     extra = {"ANY2MD_SKIP_PIP": "1"} if skip_pip else {}
     if extra_env:
         extra.update(extra_env)
     return subprocess.run(
         ["bash", str(root / "install" / "install.sh"), *args],
         check=False,
-        env=_env(home, [*path_prefix, VENV_BIN, *SYSTEM_BINS], extra),
+        env=_env(home, [*path_prefix, VENV_BIN, *system_bins], extra),
         cwd=root,
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -298,6 +304,63 @@ def test_installation_sans_avertissement_si_python3_nautilus_present(
     sortie = result.stdout + result.stderr
     assert "sudo apt install python3-nautilus" not in sortie
     assert "AVERTISSEMENT" not in result.stderr
+
+
+def test_installation_recommande_zenity_si_absent(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """Lot 3c : zenity ABSENT du PATH → mention INDICATIVE affichée dans le
+    message final (fenêtre de progression recommandée), SANS échec
+    (exit 0) : zenity est un recommandé, pas un prérequis."""
+    root, home = fake_project
+    # Répertoire d'outils système SANS zenity (liens symboliques vers les
+    # vrais binaires, zenity exclu) : simule une machine sans zenity.
+    sans_zenity = tmp_path / "bins-sans-zenity"
+    sans_zenity.mkdir()
+    for outil in (
+        "bash",
+        "realpath",
+        "uname",
+        "mkdir",
+        "rm",
+        "cp",
+        "find",
+        "ln",
+        "readlink",
+        "dirname",
+    ):
+        cible = shutil.which(outil)
+        assert cible, f"outil requis introuvable pour le test : {outil}"
+        (sans_zenity / outil).symlink_to(cible)
+
+    result = run_installer(root, home, system_bins=(sans_zenity,))
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "zenity" in sortie
+    assert "sudo apt install zenity" in sortie
+    # L'installation reste complète malgré l'absence de zenity.
+    _, _, ext_dir = _chemins(home)
+    assert (ext_dir / "any2md.py").is_file()
+
+
+def test_installation_sans_mention_zenity_si_present(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """Lot 3c : zenity PRÉSENT dans le PATH (stub) → PAS de mention
+    « sudo apt install zenity » dans le message final."""
+    root, home = fake_project
+    stub_bin = tmp_path / "avec-zenity"
+    stub_bin.mkdir()
+    stub = stub_bin / "zenity"
+    stub.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+
+    result = run_installer(root, home, path_prefix=(stub_bin,))
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "sudo apt install zenity" not in sortie
 
 
 def test_installation_idempotente(fake_project: tuple[Path, Path]) -> None:

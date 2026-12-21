@@ -247,6 +247,15 @@ installe() {
         avertissement "python3-nautilus utilisable NON détecté (test indicatif : python3 du PATH et /usr/bin/python3, namespace Nautilus 4.x requis) : l'option « Convertir en MD » n'apparaîtra PAS dans le menu contextuel. L'extension requiert Nautilus 43+ (Ubuntu 23.04+ ; Ubuntu 22.04 non supporté pour l'extension). Pour l'activer : sudo apt install python3-nautilus puis redémarrez Nautilus : nautilus -q. La commande any2md reste utilisable en ligne de commande."
     fi
 
+    # Lot 3c : mention INDICATIVE (sans échec) pour la fenêtre de
+    # progression pendant la conversion. zenity est un recommandé, PAS un
+    # prérequis : sans lui, la conversion est identique, simplement sans
+    # fenêtre. Affichée dans le message final (stdout) et non en
+    # avertissement : elle ne doit pas passer pour un problème.
+    if ! command -v zenity >/dev/null 2>&1; then
+        log "Recommandation : pour la fenêtre de progression pendant la conversion (barre animée, nom du fichier, bouton Annuler), le paquet zenity est recommandé (sudo apt install zenity). Sans zenity, la conversion fonctionne à l'identique, sans fenêtre."
+    fi
+
     log ""
     log "Installation terminée !"
     log "  Programme          : $INSTALL_DIR"

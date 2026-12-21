@@ -252,6 +252,18 @@ flowchart LR
 
 > 💡 **Linux** : si l'option n'apparaît pas, vérifiez que le paquet `python3-nautilus` est installé (`sudo apt install python3-nautilus`), que l'extension est présente dans `~/.local/share/nautilus-python/extensions/any2md.py`, puis redémarrez Nautilus avec `nautilus -q` (ou déconnectez/reconnectez votre session).
 
+### Fenêtre de progression et annulation (Linux)
+
+Pendant la conversion lancée depuis le menu contextuel, une **fenêtre de progression** s'affiche (si le paquet `zenity` est installé) :
+
+- une **barre animée** (activité — il n'y a pas de pourcentage réel, any2md n'expose pas de progression interne) ;
+- le **nom du fichier en cours** et un **compteur** : « Conversion de « nom » (i/n) », mis à jour à chaque fichier ;
+- un bouton **Annuler** : un clic interrompt la conversion — le fichier en cours est abandonné, les fichiers suivants ne sont **pas** convertis, et une notification « Conversion annulée » s'affiche.
+
+À la fin du lot, la fenêtre se ferme et une notification récapitulative liste les éventuels échecs.
+
+> 💡 `zenity` est **optionnel** : sans lui, la conversion fonctionne à l'identique, simplement **sans fenêtre** (notification finale si possible). Pour l'installer : `sudo apt install zenity`. L'installateur le signale d'ailleurs dans son message final si zenity est absent. Une conversion déjà en cours n'en lance pas une seconde (double-clic ignoré, avec notification « Conversion déjà en cours… »).
+
 ### Méthode 2 : Ligne de commande
 
 Pour les utilisateurs avancés ou les scripts :
