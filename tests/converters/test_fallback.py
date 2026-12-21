@@ -1,7 +1,8 @@
 """Tests de any2md/converters/fallback.py (Lot 2).
 
 FallbackConverter : conversions maison stdlib (TXT/MD, CSV, JSON, HTML)
-et placeholder explicite pour les autres formats. can_handle() True pour tout.
+et placeholder explicite pour les autres formats — écrit puis signalé par
+une ConversionError(placeholder=True). can_handle() True pour tout.
 """
 
 import shutil
@@ -262,7 +263,9 @@ class TestHtml:
 
 
 class TestPlaceholder:
-    """Critère 2.3 : formats non convertissables -> placeholder explicite."""
+    """Formats non convertissables : placeholder ÉCRIT puis ConversionError
+    leveragee avec placeholder=True (la CLI en déduit le code 3, jamais un
+    faux « Conversion réussie »)."""
 
     def test_unknown_format_placeholder(
         self, converter: FallbackConverter, tmp_path: Path
@@ -270,8 +273,11 @@ class TestPlaceholder:
         source = tmp_path / "document.xyz"
         source.write_text("peu importe", encoding="utf-8")
         output = tmp_path / "out.md"
-        result = converter.convert(source, output)
-        assert result == str(output)
+        with pytest.raises(ConversionError) as excinfo:
+            converter.convert(source, output)
+        assert excinfo.value.placeholder is True
+        assert excinfo.value.converter_name == "fallback"
+        # Le placeholder est bien écrit AVANT de lever l'erreur.
         content = output.read_text(encoding="utf-8")
         assert content.startswith("# document.xyz")
         assert "unknown" in content
@@ -285,7 +291,9 @@ class TestPlaceholder:
         source = tmp_path / "doc.pdf"
         source.write_bytes(b"%PDF-1.4 factice")
         output = tmp_path / "out.md"
-        converter.convert(source, output)
+        with pytest.raises(ConversionError) as excinfo:
+            converter.convert(source, output)
+        assert excinfo.value.placeholder is True
         content = output.read_text(encoding="utf-8")
         assert "# doc.pdf" in content
         assert "(pdf)" in content
@@ -296,7 +304,9 @@ class TestPlaceholder:
         source = tmp_path / "image.png"
         source.write_bytes(b"\x89PNG factice")
         output = tmp_path / "out.md"
-        converter.convert(source, output)
+        with pytest.raises(ConversionError) as excinfo:
+            converter.convert(source, output)
+        assert excinfo.value.placeholder is True
         assert output.read_text(encoding="utf-8") == (
             "# image.png\n"
             "\n"

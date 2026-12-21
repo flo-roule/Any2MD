@@ -36,6 +36,17 @@ class TestConversionError:
         assert excinfo.value.input_path == Path("a.pdf")
         assert excinfo.value.converter_name == "fallback"
 
+    def test_placeholder_defaults_to_false(self) -> None:
+        """Rétrocompatibilité : sans le paramètre, placeholder vaut False."""
+        err = ConversionError(Path("a.pdf"), "fallback", "illisible")
+        assert err.placeholder is False
+
+    def test_placeholder_flag_true(self) -> None:
+        err = ConversionError(
+            Path("a.pdf"), "fallback", "format non convertissable", placeholder=True
+        )
+        assert err.placeholder is True
+
 
 class _DummyConverter(BaseConverter):
     """Convertisseur minimal pour tester le contrat de BaseConverter."""

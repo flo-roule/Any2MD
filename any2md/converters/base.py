@@ -17,12 +17,24 @@ class ConversionError(Exception):
     Attributs :
         input_path : chemin du fichier source qui a échoué.
         converter_name : nom du convertisseur responsable de l'échec.
+        placeholder : True si le convertisseur a écrit un fichier
+            placeholder (conversion non disponible pour ce format) au lieu
+            de convertir réellement. La CLI affiche alors un message
+            honnête et retourne le code 3 au lieu d'un faux succès.
+            Défaut False (rétrocompatible).
     """
 
-    def __init__(self, input_path: Path, converter_name: str, message: str) -> None:
+    def __init__(
+        self,
+        input_path: Path,
+        converter_name: str,
+        message: str,
+        placeholder: bool = False,
+    ) -> None:
         self.input_path = input_path
         self.converter_name = converter_name
         self.message = message
+        self.placeholder = placeholder
         super().__init__(
             f"[{converter_name}] Échec de conversion de {input_path} : {message}"
         )

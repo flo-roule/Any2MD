@@ -10,6 +10,9 @@ Codes de retour :
     0 — succès (conversion effectuée)
     1 — erreur de conversion ou de choix du fichier de sortie
     2 — arguments invalides (argparse)
+    3 — conversion non disponible pour ce format : aucun convertisseur n'a
+        pu convertir le fichier ; un fichier placeholder a été créé
+        (jamais de faux « Conversion réussie » dans ce cas)
     5 — fichier d'entrée introuvable
 """
 
@@ -26,6 +29,7 @@ from any2md.detector import detect_format
 
 EXIT_OK = 0
 EXIT_ERROR = 1
+EXIT_UNAVAILABLE = 3
 EXIT_FILE_NOT_FOUND = 5
 
 
@@ -123,11 +127,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Chaîne de responsabilité : on essaie chaque convertisseur capable dans
     # l'ordre jusqu'au premier succès.
     last_error: ConversionError | None = None
+    placeholder_error: ConversionError | None = None
     for converter in get_converters(file_format):
         try:
             converter.convert(input_path, output_path)
         except ConversionError as exc:
-            last_error = exc
+            if exc.placeholder:
+                # Placeholder écrit mais aucune conversion réelle : on le
+                # mémorise à part pour ne jamais afficher de faux succès.
+                # Le fallback est toujours le dernier de la chaîne : aucun
+                # autre convertisseur ne pourra réussir après lui.
+                placeholder_error = exc
+            else:
+                last_error = exc
             continue
         except Exception as exc:  # noqa: BLE001 — défense volontaire
             # Défense en profondeur : une exception inattendue d'un
@@ -139,6 +151,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         print(f"Conversion réussie : {output_path} (via {converter.name})")
         return EXIT_OK
+
+    if placeholder_error is not None:
+        print(
+            f"Conversion non disponible pour ce format ({file_format.value}) : "
+            "aucun convertisseur n'a pu convertir ce fichier. "
+            f"Fichier placeholder créé : {output_path}",
+            file=sys.stderr,
+        )
+        return EXIT_UNAVAILABLE
 
     detail = (
         str(last_error) if last_error is not None else "aucun convertisseur capable"

@@ -416,6 +416,15 @@ Redémarrez l'Explorateur Windows (Gestionnaire de tâches → Explorateur Windo
 | `File not found` | Chemin incorrect | Utilisez des chemins absolus |
 | `MarkItDown error` | Fichier corrompu | Essayez d'ouvrir le fichier original d'abord |
 
+### « Conversion non disponible pour ce format (xxx) »
+
+Aucun convertisseur n'a pu convertir le fichier : Any2MD crée quand même un
+fichier `.md` **placeholder** (qui explique la situation) et affiche ce
+message sur la sortie d'erreur. En ligne de commande, le **code de retour
+est 3** (et non 0) : ne le confondez pas avec une conversion réussie.
+Codes de retour : `0` succès, `1` erreur, `2` arguments invalides,
+`3` conversion non disponible (placeholder créé), `5` fichier introuvable.
+
 ### Le fichier .md est vide ou incorrect
 
 1. **Vérifiez le fichier original** : s'ouvre-t-il correctement ?

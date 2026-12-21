@@ -12,7 +12,8 @@
 | [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ✅ |
 | [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ✅ |
 | [3b](#lot-3b--entrée-top-level) | Entrée top-level « Convertir en MD » (extension Nautilus) | P0 | 1j | Lot 3 | ✅ |
-| [3c](#lot-3c--progression-visuelle) | Fenêtre de progression zenity + Annuler | P1 | 1j | Lot 3b | 🔄 |
+| [3c](#lot-3c--progression-visuelle) | Fenêtre de progression zenity + Annuler | P1 | 1j | Lot 3b | ✅ |
+| Lot UX | Fin du faux « Conversion réussie » (code retour 3) | P1 | 0.5j | Lot 3c | ✅ |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
 | [5](#lot-5--macos) | Support macOS | P1 | 2j | Lot 4 | ⬜ |
 | [6](#lot-6--pandoc-et-quality) | Pandoc + CI + Polish | P2 | 3j | Lot 5 | ⬜ |
@@ -272,6 +273,20 @@ nautilus -q
 - [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : fenêtre réelle + clic Annuler
 
 > Revue à froid (profil puissant) : refus initial (zombie zenity, verrou coincé si `thread.start()` échoue, stdin non borné, petits-enfants survivants à l'Annuler, injection newline, exception silencieuse) puis corrections et **contre-revue APPROUVÉE pour commit/PR**. Durcissements : `wait()` après kill, try/except autour de `start()`, stdin non-bloquant avec abandon gracieux, `start_new_session` + `killpg` (tout le groupe tué), label assaini, filet `except Exception/BaseException` avec **mécanisme anti-zombie** (`_PROCESSUS_EN_COURS` tué et réapté dans le filet — arbitrage agent principal après observation d'un zombie sur la session utilisateur). Correctif S19 appliqué par l'agent principal (`Thread.start()` du refus « déjà en cours » protégé). 280 tests verts, zéro lancement du vrai zenity pendant les tests (shim auditeur). Limite documentée : faux timeout si un petit-enfant hérite des pipes (préexistant, S10).
+
+---
+
+## Lot UX — Fin du faux « Conversion réussie » (branche fix/faux-succes-placeholder)
+
+**Objectif** : quand le fallback produit un **placeholder**, ne plus afficher « Conversion réussie » (code 0) mais un message « Conversion non disponible » + **nouveau code retour 3** (décision utilisateur validée). Placeholder conservé (informatif). Extension Nautilus non modifiée dans ce lot ; avec le Lot 3c désormais mergé (PR #2), elle notifiera l'échec avec le message stderr (code != 0).
+
+- [x] `ConversionError` gagne `placeholder: bool = False` ; fallback lève après écriture du placeholder
+- [x] CLI : code `EXIT_UNAVAILABLE = 3` + message stderr dédié, plus de faux succès
+- [x] Tests réécrits (listés dans le commit) + nouveaux tests du code 3
+- [x] Docs alignées ; **effet de bord contrat** : scripts voyant désormais 3 au lieu de 0 pour un placeholder
+
+> Revue à froid : **APPROUVÉ du premier coup**. Logique de chaîne vérifiée y compris cas tordus (placeholder ne masque jamais une vraie conversion) ; preuve empirique que les tests réécrits corrigaient un vrai faux-succès (ancienne suite : 11 échecs tous dans le chemin placeholder) sans masquer de régression. 262 tests verts. Remarque mineure acceptée : le détail de l'erreur markitdown n'apparaît plus dans le message code 3. L'extension Nautilus remontera « Conversion non disponible » sans modification (code != 0).
+
 
 ---
 
