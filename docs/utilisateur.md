@@ -51,7 +51,7 @@ Any2MD est un outil gratuit qui ajoute une option **"Convertir en MD"** dans le 
 
 ### Installation automatique
 
-#### Linux / macOS
+#### Linux
 
 Ouvrez un terminal et exécutez :
 
@@ -65,10 +65,23 @@ chmod +x install/install.sh
 ./install/install.sh
 ```
 
-L'installateur détecte automatiquement votre système et configure :
-- ✅ Le programme `any2md`
-- ✅ L'option dans le menu contextuel
-- ✅ Les dépendances nécessaires
+L'installateur (Linux uniquement pour l'instant — **macOS sera pris en charge au Lot 5**) vérifie que Python 3.10+ est présent, puis installe tout dans votre répertoire personnel, sans `sudo` :
+
+| Élément | Emplacement |
+|---------|-------------|
+| Programme + environnement Python | `~/.local/share/any2md/` |
+| Lanceur `any2md` | `~/.local/bin/any2md` |
+| Option du menu contextuel Nautilus | `~/.local/share/nautilus/scripts/Convertir-en-MD` |
+
+L'installation est **idempotente** : vous pouvez relancer `./install/install.sh`, elle réinstalle proprement.
+
+> ⚠️ **Attention — comportement destructif assumé** : la réinstallation **remplace** le contenu de `~/.local/share/any2md` (package et venv) ainsi que le script Nautilus. Les modifications manuelles faites dans ces emplacements sont **perdues** (un avertissement est affiché à chaque réinstallation). Par ailleurs, si `~/.local/bin/any2md` existe déjà sans être le lien symbolique créé par Any2MD (par exemple un script personnel), l'installateur **refuse de l'écraser** et s'arrête avec une erreur : supprimez-le manuellement puis relancez.
+
+> 💡 Assurez-vous que `~/.local/bin` est dans votre `PATH` (c'est le cas par défaut sur Ubuntu récent). Sinon, ajoutez `export PATH="$HOME/.local/bin:$PATH"` à votre `~/.bashrc`.
+
+#### macOS
+
+macOS sera pris en charge au Lot 5. En attendant, vous pouvez utiliser Any2MD en ligne de commande (voir [Méthode 2](#méthode-2--ligne-de-commande)).
 
 #### Windows
 
@@ -96,37 +109,24 @@ Si vous préférez installer composant par composant :
 <summary><b>Linux — Installation manuelle</b></summary>
 
 ```bash
-# 1. Installer Python et les dépendances
-sudo apt update
-sudo apt install python3 python3-pip python3-venv pandoc
+# 1. Vérifier que Python 3.10+ est installé
+python3 --version
 
-# 2. Créer l'environnement
+# 2. Copier le projet dans ~/.local/share/any2md
 mkdir -p ~/.local/share/any2md
-cd ~/.local/share/any2md
-python3 -m venv venv
-source venv/bin/activate
+cp -r any2md pyproject.toml README.md ~/.local/share/any2md/
 
-# 3. Installer Any2MD
-pip install markitdown[all] click rich
+# 3. Créer l'environnement virtuel et installer le package
+python3 -m venv ~/.local/share/any2md/venv
+~/.local/share/any2md/venv/bin/pip install ~/.local/share/any2md
 
 # 4. Créer le lanceur
-cat > ~/.local/bin/any2md << 'EOF'
-#!/bin/bash
-source ~/.local/share/any2md/venv/bin/activate
-python -m any2md.cli "$@"
-EOF
-chmod +x ~/.local/bin/any2md
+mkdir -p ~/.local/bin
+ln -sf ~/.local/share/any2md/venv/bin/any2md ~/.local/bin/any2md
 
 # 5. Ajouter au menu contextuel Nautilus
 mkdir -p ~/.local/share/nautilus/scripts
-cat > ~/.local/share/nautilus/scripts/Convertir-en-MD << 'EOF'
-#!/bin/bash
-for file in "$@"; do
-    if [ -f "$file" ]; then
-        any2md "$file" &
-    fi
-done
-EOF
+cp install/nautilus/Convertir-en-MD ~/.local/share/nautilus/scripts/
 chmod +x ~/.local/share/nautilus/scripts/Convertir-en-MD
 
 # 6. Redémarrer Nautilus
@@ -208,7 +208,7 @@ any2md --version
 
 Vous devriez voir :
 ```
-Any2MD version 0.1.0
+Any2MD 0.1.0
 ```
 
 ---
@@ -233,11 +233,13 @@ flowchart LR
 2. **Naviguez** jusqu'au fichier à convertir
 3. **Clic droit** sur le fichier
 4. **Sélectionnez** :
-   - **Linux** : `Scripts` → `Convertir en MD`
+   - **Linux** : `Scripts` → `Convertir-en-MD` (menu Scripts de Nautilus)
    - **Windows** : `Convertir en MD`
    - **macOS** : `Quick Actions` → `Convertir en MD`
 5. **Patientez** quelques secondes
 6. **Le fichier .md** apparaît dans le même dossier !
+
+> 💡 **Linux** : si l'option n'apparaît pas dans le menu Scripts, redémarrez Nautilus avec `nautilus -q` (ou déconnectez/reconnectez votre session).
 
 ### Méthode 2 : Ligne de commande
 
@@ -405,15 +407,13 @@ Redémarrez l'Explorateur Windows (Gestionnaire de tâches → Explorateur Windo
 <details>
 <summary><b>Linux</b></summary>
 
-```bash
-# Supprimer le programme
-rm -rf ~/.local/share/any2md
-rm ~/.local/bin/any2md
+Depuis le dossier du projet :
 
-# Supprimer le menu contextuel
-rm ~/.local/share/nautilus/scripts/Convertir-en-MD
-nautilus -q
+```bash
+./install/install.sh --uninstall
 ```
+
+> ⚠️ **Attention — suppression large** : `--uninstall` supprime **tout** le répertoire `~/.local/share/any2md`, y compris d'éventuels fichiers que vous auriez ajoutés manuellement, ainsi que le lanceur `~/.local/bin/any2md` et le script Nautilus `~/.local/share/nautilus/scripts/Convertir-en-MD`. Un avertissement est affiché ; si vous lancez la commande depuis un **terminal interactif**, une confirmation vous est demandée (répondez `o` pour confirmer, autre chose pour abandonner) — dans un script ou un terminal non interactif, la suppression procède directement. Redémarrez ensuite Nautilus (`nautilus -q`) pour mettre à jour le menu Scripts.
 
 </details>
 

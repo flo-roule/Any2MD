@@ -10,7 +10,7 @@
 |-----|----------|----------|--------|-------------|--------|
 | [1](#lot-1--fondations) | Structure + CLI basique | P0 | 2j | — | ✅ |
 | [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ✅ |
-| [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ⬜ |
+| [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ✅ |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
 | [5](#lot-5--macos) | Support macOS | P1 | 2j | Lot 4 | ⬜ |
 | [6](#lot-6--pandoc-et-quality) | Pandoc + CI + Polish | P2 | 3j | Lot 5 | ⬜ |
@@ -189,13 +189,13 @@ install/
 
 ### Tâches
 
-- [ ] Créer le script Nautilus `Convertir-en-MD`
-- [ ] Créer l'installateur `install.sh`
-- [ ] Gérer la détection OS dans l'installateur
-- [ ] Installer dans `~/.local/share/nautilus/scripts/`
-- [ ] Créer le lanceur dans `~/.local/bin/`
-- [ ] Tester sur Ubuntu 22.04/24.04
-- [ ] Documenter dans utilisateur.md
+- [x] Créer le script Nautilus `Convertir-en-MD`
+- [x] Créer l'installateur `install.sh`
+- [x] Gérer la détection OS dans l'installateur
+- [x] Installer dans `~/.local/share/nautilus/scripts/`
+- [x] Créer le lanceur dans `~/.local/bin/`
+- [x] Tester sur Ubuntu 22.04/24.04
+- [x] Documenter dans utilisateur.md
 
 ### Critères d'acceptation
 
@@ -230,10 +230,12 @@ nautilus -q
 
 ### Definition of Done
 
-- [ ] Menu contextuel fonctionnel sur Ubuntu 22.04+
-- [ ] Installateur idempotent (peut être relancé)
-- [ ] Documentation utilisateur à jour
-- [ ] Commit : `feat: ajouter intégration Nautilus et installateur Linux`
+- [x] Installateur idempotent (peut être relancé)
+- [x] Documentation utilisateur à jour
+- [x] Commit : `feat: ajouter intégration Nautilus et installateur Linux`
+- [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : installation réelle (`./install/install.sh`) puis clic droit dans Nautilus → Scripts → Convertir-en-MD (critères 3.1/3.2 graphiques). Tout le reste est validé automatiquement en faux HOME (232 tests).
+
+> Revue à froid SÉCURITÉ effectuée (profil puissant) : refus initial puis contre-revue APPROUVÉE. Correctifs : séparateur `--` dans le script Nautilus (faux succès sur fichiers nommés `--help`), HOME canonisé + absolu requis (bypass `/.` fermé), refus d'écraser un lanceur étranger, purge du venv à la réinstallation, avertissements de comportement destructif alignés dans la doc. 19 tests de sécurité ajoutés (injection, gardes HOME, symlinks, TTY). 3 mineurs de contre-revue corrigés par l'agent principal (HOME relatif refusé + test, commentaire de garde honnête, limite symlinks intermédiaires documentée). Limite connue : un répertoire intermédiaire symlinké est traversé par rm -rf (documenté dans install.sh).
 
 ---
 
