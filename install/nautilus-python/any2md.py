@@ -703,12 +703,12 @@ class Any2MDMenuProvider(GObject.GObject, Nautilus.MenuProvider):
             # est REFUSÉE — pas de second lot — et retourne immédiatement.
             if not _VERROU_CONVERSION.acquire(blocking=False):
                 _notifier_deja_en_cours()
-                return None
+                return
             # Travail DÉPORTÉ dans un thread daemon : le handler retourne
-            # IMMÉDIATEMENT pour ne jamais geler l'UI Nautilus. Les
-            # conversions restent séquentielles DANS le thread et zenity
-            # (processus externe) est piloté depuis le thread. Le verrou est
-            # relâché par le thread dans un « finally ».
+            # IMMÉDIATEMENT None, comme attendu par l'API Nautilus, pour ne
+            # jamais geler l'UI. Les conversions restent séquentielles DANS
+            # le thread et zenity (processus externe) est piloté depuis le
+            # thread. Le verrou est relâché par le thread dans un « finally ».
             # daemon=True : si Nautilus quitte en cours de conversion, le
             # thread est interrompu (pas de blocage à la fermeture).
             try:
@@ -726,8 +726,10 @@ class Any2MDMenuProvider(GObject.GObject, Nautilus.MenuProvider):
                 # d'exception dans Nautilus.
                 _VERROU_CONVERSION.release()
                 _notifier_erreur_inattendue()
-                return None
-            return thread
+                return
+            # Le thread reste interne à l'extension : ne pas le retourner
+            # à Nautilus.
+            return
 
         item.connect("activate", _on_activate)
         return [item]
