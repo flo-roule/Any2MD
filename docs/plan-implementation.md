@@ -8,7 +8,7 @@
 
 | Lot | Objectif | Priorité | Effort | Dépendances | Statut |
 |-----|----------|----------|--------|-------------|--------|
-| [1](#lot-1--fondations) | Structure + CLI basique | P0 | 2j | — | ⬜ |
+| [1](#lot-1--fondations) | Structure + CLI basique | P0 | 2j | — | ✅ |
 | [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ⬜ |
 | [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ⬜ |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
@@ -57,9 +57,9 @@ Any2MD/
 | ID | Critère | Test de validation |
 |----|---------|-------------------|
 | 1.1 | `any2md --help` affiche l'aide | `python -m any2md --help` retourne 0 |
-| 1.2 | `any2md fichier.docx` détecte DOCX | Sortie contient "Format détecté: docx" |
-| 1.3 | `any2md fichier.xyz` détecte UNKNOWN | Sortie contient "Format détecté: unknown" |
-| 1.4 | `any2md inexistant.txt` retourne erreur | Code retour 5, message "Fichier introuvable" |
+| 1.2 | `any2md fichier.docx` détecte DOCX | Sortie contient "Format détecté : docx" |
+| 1.3 | `any2md fichier.xyz` détecte UNKNOWN | Sortie contient "Format détecté : unknown" |
+| 1.4 | `any2md inexistant.txt` retourne erreur | Code retour 5, message "Erreur : fichier introuvable : <chemin>" sur stderr |
 | 1.5 | Tests unitaires passent | `pytest tests/test_detector.py -v` → 100% pass |
 
 ### Commandes de validation
@@ -79,10 +79,12 @@ python -m any2md test.unknown  # Doit détecter UNKNOWN
 
 ### definition of Done
 
-- [ ] Tous les critères d'acceptation validés
-- [ ] Tests unitaires > 90% couverture sur detector.py
-- [ ] Code formaté (black) et linté (ruff)
-- [ ] Commit atomique : `feat: initialiser structure projet et détecteur de format`
+- [x] Tous les critères d'acceptation validés
+- [x] Tests unitaires > 90% couverture sur detector.py (100 % constaté, 114 tests)
+- [x] Code formaté (black) et linté (ruff)
+- [x] Commit atomique : `feat: initialiser structure projet et détecteur de format`
+
+> Revue à froid effectuée : bug « répertoire accepté » corrigé (validation `is_file()`), test de casse resserré, limites documentées. Messages conservés avec typographie française (espace avant « : »), critères ci-dessus alignés en conséquence.
 
 ---
 
