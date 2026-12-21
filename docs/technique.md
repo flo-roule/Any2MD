@@ -447,7 +447,7 @@ dans Nautilus]
 niveau racine]
     C --> D[Convertir en MD
 extension Nautilus Python]
-    D --> E[subprocess.run
+    D --> E[subprocess.Popen
 any2md -- chemin
 sans shell]
     E --> F[Conversion]
@@ -494,7 +494,7 @@ class Any2MDMenuProvider(GObject.GObject, Nautilus.MenuProvider):
 
 Le handler « activate » **retourne immédiatement** : le travail est déporté
 dans un `threading.Thread` daemon (pour ne jamais geler l'UI Nautilus). Dans
-le thread, le callback appelle `subprocess.run(["any2md", "--", chemin])`
+le thread, le callback appelle `subprocess.Popen(["any2md", "--", chemin])`
 **séquentiellement, en liste d'arguments, jamais shell=True**, avec
 `errors="replace"` (sortie non-UTF-8 tolérée) et un **timeout explicite de
 300 s** (`TIMEOUT_CONVERSION_SECONDES`, processus tué au-delà) : les noms de
@@ -503,6 +503,55 @@ fichiers piégeux sont transmis intacts et un any2md qui pend est borné. Les
 depuis le thread, uniquement si zenity est disponible (sinon, rien de
 bloquant). `get_background_items` retourne `[]` (clic dans le vide : aucun
 item).
+
+**Fenêtre de progression et annulation (Lot 3c) :** pendant le lot, une
+fenêtre `zenity --progress --pulsate --width=420` est pilotée **par pipes
+depuis le thread de conversion** (jamais depuis le handler) : une ligne
+`# texte` sur son stdin met à jour le label (« Conversion de « nom »
+(i/n) » à chaque fichier), fermer le stdin ferme la fenêtre, et un clic sur
+**Annuler** termine zenity avec le **code 1**. La barre est animée
+(`--pulsate`) : any2md n'expose pas de progression interne, il n'y a pas de
+pourcentage réel. Le thread surveille le `poll()` de zenity **entre les
+fichiers et pendant l'attente** (sondes `communicate(timeout=0,1 s)`) : si
+zenity termine en code 1, le processus any2md en cours est **tué**
+(`kill` + `wait`, pipes fermés pour ne pas attendre d'éventuels
+petits-enfants), les fichiers suivants ne sont pas convertis, et une
+notification « Conversion annulée » (`zenity --warning`) est émise ; le
+timeout de 300 s est préservé (`wait`/`communicate` bornés, kill sur
+dépassement). En fin de lot, le stdin est fermé (fenêtre fermée) **avant**
+la notification récapitulative. **Repli silencieux** : zenity absent
+(`FileNotFoundError` au `Popen`) ou pilotage en échec (pipe cassé, etc.) →
+conversion identique, sans fenêtre ; tout le pilotage zenity est entouré de
+`try/except` défensifs — il ne fait jamais échouer la conversion.
+**Verrou anti-concurrence** (corrige le mineur « double-clic » du Lot 3b) :
+`threading.Lock` au niveau module, acquisition **non bloquante** dans le
+handler — une activation pendant une conversion est refusée (notification
+« Conversion déjà en cours… » si zenity dispo, émise dans un thread daemon
+car `zenity --info` bloque) — relâché dans un `finally` par le thread.
+
+**Durcissements issue de revue (S5/S7/S8/S12/S13/S14) :** le stdin de zenity
+est passé en **non bloquant** (`os.set_blocking`) à l'ouverture — si zenity
+ne lit pas, `write`/`flush` lève `BlockingIOError` et le pilotage est
+abandonné définitivement (fermeture défensive immédiate), jamais de blocage
+du thread ; les labels sont **assainis** (newlines/retours chariot →
+espaces) pour ne pas injecter de ligne nue numérique (lue comme pourcentage
+par zenity) ; any2md est lancé avec **`start_new_session=True`** et tué par
+**`os.killpg`** (repli `proc.kill()`) — tout le groupe de processus meurt à
+l'Annuler/timeout, petits-enfants compris ; `fermer()` **réape zenity après
+`kill()`** (second `wait()` borné, constante
+`TIMEOUT_FERMETURE_ZENITY_SECONDES`) — pas de zombie ; un **filet
+`except Exception`** dans le thread notifie toute erreur inattendue
+(« Erreur inattendue pendant la conversion »), et le handler entoure la
+création/`start()` du thread d'un `try/except` qui relâche le verrou et
+notifie sans propager d'exception dans Nautilus.
+
+**Limite documentée (S10, sans changement de sémantique) :** si any2md
+laisse un petit-enfant vivant qui hérite de ses pipes stdout/stderr,
+`communicate()` attend l'EOF de ces pipes y compris après la mort du fils
+direct → le fichier peut être marqué « timeout » à tort (faux positif) au
+bout des 300 s alors que la conversion était terminée. any2md ne lance pas
+de processus persistant en pratique ; si cela arrivait, la piste serait de
+lire les pipes dans un thread dédié ou via des fichiers temporaires.
 
 ### Windows — Registry
 
