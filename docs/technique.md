@@ -492,9 +492,10 @@ class Any2MDMenuProvider(GObject.GObject, Nautilus.MenuProvider):
         return [item]
 ```
 
-Le handler « activate » **retourne immédiatement** : le travail est déporté
-dans un `threading.Thread` daemon (pour ne jamais geler l'UI Nautilus). Dans
-le thread, le callback appelle `subprocess.Popen(["any2md", "--", chemin])`
+Le handler « activate » **retourne immédiatement `None`**, comme attendu par
+l'API Nautilus : le travail est déporté dans un `threading.Thread` daemon
+(pour ne jamais geler l'UI Nautilus), sans retourner le thread au callback.
+Dans le thread, le callback appelle `subprocess.Popen(["any2md", "--", chemin])`
 **séquentiellement, en liste d'arguments, jamais shell=True**, avec
 `errors="replace"` (sortie non-UTF-8 tolérée) et un **timeout explicite de
 300 s** (`TIMEOUT_CONVERSION_SECONDES`, processus tué au-delà) : les noms de

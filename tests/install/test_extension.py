@@ -12,8 +12,9 @@ défaillant), compatibilité anciennes/nouvelles API de ``get_file_items``,
 ``gi.require_version`` (4.1 + repli 4.0), ``get_background_items`` (clic dans
 le vide), et surtout la SÉCURITÉ et la ROBUSTESSE du callback « activate » :
 
-- le handler RETOURNE IMMÉDIATEMENT (travail déporté dans un thread daemon,
-  conversions séquentielles DANS le thread, zenity appelé depuis le thread) ;
+- le handler RETOURNE IMMÉDIATEMENT ``None`` à Nautilus (travail déporté dans
+  un thread daemon, conversions séquentielles DANS le thread, zenity appelé
+  depuis le thread) ;
 - un any2md qui pend est borné par un timeout explicite (constante
   surchargeable en test) : processus tué, échec signalé ;
 - argv transmis intacts à ``any2md`` (liste d'arguments, jamais de shell),
@@ -85,8 +86,8 @@ class FakeMenuItem:
     def activate(self, *args):
         """Déclenche le callback « activate » comme le ferait Nautilus.
 
-        Retourne le résultat du callback (le handler de l'extension
-        retourne le thread de conversion, que les tests joignent).
+        Retourne le résultat du callback pour que les tests vérifient
+        le contrat de retour attendu par Nautilus.
         """
         callback, user_data = self.callbacks["activate"]
         return callback(self, *args, *user_data)
@@ -231,15 +232,37 @@ def _items(extension, *args) -> list:
     return provider.get_file_items(*args)
 
 
-def _activer_et_attendre(item, timeout: float = 10.0):
-    """Déclenche « activate » puis attend la fin du thread de conversion.
+def _activer(item):
+    """Déclenche « activate » comme Nautilus et capture le thread de test.
 
-    Le handler RETOURNE IMMÉDIATEMENT (travail déporté dans un thread) en
-    retournant le thread : le test le joint avec un timeout pour ne jamais
-    pendre la suite.
+    Le callback doit retourner ``None`` à Nautilus. Le thread est capturé
+    uniquement pour que les tests puissent l'attendre, sans faire du retour
+    du callback un contrat de production.
     """
-    thread = item.activate()
-    assert thread is not None, "le handler doit retourner le thread de conversion"
+    threads = []
+    original_start = threading.Thread.start
+
+    def start_capture(thread):
+        resultat = original_start(thread)
+        if thread.name == "any2md-conversion":
+            threads.append(thread)
+        return resultat
+
+    threading.Thread.start = start_capture
+    try:
+        resultat = item.activate()
+    finally:
+        threading.Thread.start = original_start
+
+    assert resultat is None, "le callback Nautilus doit retourner None"
+    assert len(threads) <= 1, "une activation ne doit démarrer qu'un lot"
+    return threads[0] if threads else None
+
+
+def _activer_et_attendre(item, timeout: float = 10.0):
+    """Déclenche « activate » puis attend la fin du thread de conversion."""
+    thread = _activer(item)
+    assert thread is not None, "le handler doit démarrer le thread de conversion"
     thread.join(timeout=timeout)
     assert not thread.is_alive(), "le thread de conversion n'a pas terminé à temps"
     return thread
@@ -637,13 +660,14 @@ def test_get_background_items_retourne_liste_vide(extension, tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_activate_retourne_immediatement_travail_en_thread(
+def test_activate_retourne_none_et_travaille_en_thread(
     extension, tmp_path, monkeypatch
 ) -> None:
-    """MAJEUR revue : le handler « activate » ne doit JAMAIS geler l'UI.
+    """Le handler retourne ``None`` à Nautilus sans geler l'UI.
 
-    Stub any2md qui dort 5 s : activate() doit retourner en < 1 s (travail
-    déporté dans un thread), puis la conversion se termine en arrière-plan.
+    Stub any2md qui dort 5 s : activate() doit retourner ``None`` en < 1 s
+    (travail déporté dans un thread), puis la conversion se termine en
+    arrière-plan. Le thread est capturé par le harnais de test pour être joint.
     """
     monkeypatch.chdir(tmp_path)
     fin = tmp_path / "any2md-termine"
@@ -664,7 +688,7 @@ def test_activate_retourne_immediatement_travail_en_thread(
     item = _items(extension, [FakeFileInfo(str(fichier))])[0]
 
     debut = time.monotonic()
-    thread = item.activate()
+    thread = _activer(item)
     duree_retour = time.monotonic() - debut
 
     assert (
@@ -703,7 +727,7 @@ def test_timeout_tue_any2md_qui_pend_et_signale_l_echec(
     item = _items(extension, [FakeFileInfo(str(fichier))])[0]
 
     debut = time.monotonic()
-    thread = item.activate()
+    thread = _activer(item)
     assert time.monotonic() - debut < 1.0, "le handler doit retourner immédiatement"
     thread.join(timeout=15)
     duree_totale = time.monotonic() - debut
@@ -1254,11 +1278,11 @@ def test_verrou_anti_concurrence_double_activation(
     item1 = _items(extension, infos)[0]
     item2 = _items(extension, infos)[0]
 
-    thread1 = item1.activate()
+    thread1 = _activer(item1)
     assert thread1 is not None
     assert premier_lance.wait(timeout=5), "le 1er lot doit être en cours"
 
-    thread2 = item2.activate()  # double-clic pendant la conversion
+    thread2 = _activer(item2)  # double-clic pendant la conversion
     assert thread2 is None, "seconde activation refusée pendant le lot"
 
     liberer.set()
@@ -1267,7 +1291,7 @@ def test_verrou_anti_concurrence_double_activation(
     assert len(_procs_any2md(journal)) == 2, "UN SEUL lot (2 fichiers) lancé"
 
     # Verrou relâché : une activation après la fin fonctionne.
-    thread3 = item1.activate()
+    thread3 = _activer(item1)
     assert thread3 is not None, "le verrou doit être relâché après le lot"
     thread3.join(timeout=5)
     assert not thread3.is_alive()
@@ -1542,14 +1566,14 @@ def test_s8_start_qui_leve_verrou_relache_activation_ulterieure(
 
     erreur_propagee = None
     try:
-        thread1 = item.activate()
+        thread1 = _activer(item)
     except Exception as exc:  # noqa: BLE001 — c'est précisément ce qu'on traque
         erreur_propagee = exc
         thread1 = None
     assert (
         erreur_propagee is None
     ), f"aucune exception ne doit propagager dans Nautilus : {erreur_propagee!r}"
-    assert thread1 is None, "activation en échec : pas de thread retourné"
+    assert thread1 is None, "activation en échec : pas de thread démarré"
 
     # Notification d'erreur contrôlée (émise dans un thread daemon).
     for _ in range(200):
@@ -1564,7 +1588,7 @@ def test_s8_start_qui_leve_verrou_relache_activation_ulterieure(
     assert extension._VERROU_CONVERSION.acquire(blocking=False)
     extension._VERROU_CONVERSION.release()
     # …et une activation ultérieure fonctionne (start réussit cette fois).
-    thread2 = item.activate()
+    thread2 = _activer(item)
     assert thread2 is not None, "le verrou doit être relâché après l'échec"
     thread2.join(timeout=5)
     assert not thread2.is_alive()
@@ -1749,7 +1773,7 @@ def test_s14_stdin_non_bloquant_zenity_qui_ne_lit_pas(
     item = _items(extension, infos)[0]
 
     debut = time.monotonic()
-    thread = item.activate()
+    thread = _activer(item)
     assert thread is not None
     thread.join(timeout=30)
     duree = time.monotonic() - debut
