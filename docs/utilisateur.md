@@ -71,11 +71,20 @@ L'installateur (Linux uniquement pour l'instant — **macOS sera pris en charge 
 |---------|-------------|
 | Programme + environnement Python | `~/.local/share/any2md/` |
 | Lanceur `any2md` | `~/.local/bin/any2md` |
-| Option du menu contextuel Nautilus | `~/.local/share/nautilus/scripts/Convertir-en-MD` |
+| Option du menu contextuel Nautilus (extension Python) | `~/.local/share/nautilus-python/extensions/any2md.py` |
+
+> 💡 **Prérequis du menu contextuel (Linux)** : l'option « Convertir en MD » est fournie par une **extension Nautilus Python** qui nécessite le paquet `python3-nautilus` **et Nautilus 43+** (Ubuntu 23.04+ ; **Ubuntu 22.04 / Nautilus ≤ 42 n'est pas supporté** pour le menu contextuel). Si la détection est négative, l'installateur l'indique sans faire échouer l'installation : installez le paquet puis redémarrez Nautilus :
+>
+> ```bash
+> sudo apt install python3-nautilus
+> nautilus -q
+> ```
+>
+> La commande `any2md` reste utilisable en ligne de commande dans tous les cas (y compris sur Ubuntu 22.04).
 
 L'installation est **idempotente** : vous pouvez relancer `./install/install.sh`, elle réinstalle proprement.
 
-> ⚠️ **Attention — comportement destructif assumé** : la réinstallation **remplace** le contenu de `~/.local/share/any2md` (package et venv) ainsi que le script Nautilus. Les modifications manuelles faites dans ces emplacements sont **perdues** (un avertissement est affiché à chaque réinstallation). Par ailleurs, si `~/.local/bin/any2md` existe déjà sans être le lien symbolique créé par Any2MD (par exemple un script personnel), l'installateur **refuse de l'écraser** et s'arrête avec une erreur : supprimez-le manuellement puis relancez.
+> ⚠️ **Attention — comportement destructif assumé** : la réinstallation **remplace** le contenu de `~/.local/share/any2md` (package et venv) ainsi que l'extension Nautilus. Les modifications manuelles faites dans ces emplacements sont **perdues** (un avertissement est affiché à chaque réinstallation). Par ailleurs, si `~/.local/bin/any2md` existe déjà sans être le lien symbolique créé par Any2MD (par exemple un script personnel), l'installateur **refuse de l'écraser** et s'arrête avec une erreur : supprimez-le manuellement puis relancez.
 
 > 💡 Assurez-vous que `~/.local/bin` est dans votre `PATH` (c'est le cas par défaut sur Ubuntu récent). Sinon, ajoutez `export PATH="$HOME/.local/bin:$PATH"` à votre `~/.bashrc`.
 
@@ -124,12 +133,14 @@ python3 -m venv ~/.local/share/any2md/venv
 mkdir -p ~/.local/bin
 ln -sf ~/.local/share/any2md/venv/bin/any2md ~/.local/bin/any2md
 
-# 5. Ajouter au menu contextuel Nautilus
-mkdir -p ~/.local/share/nautilus/scripts
-cp install/nautilus/Convertir-en-MD ~/.local/share/nautilus/scripts/
-chmod +x ~/.local/share/nautilus/scripts/Convertir-en-MD
+# 5. Installer le paquet python3-nautilus (prérequis du menu contextuel)
+sudo apt install python3-nautilus
 
-# 6. Redémarrer Nautilus
+# 6. Ajouter l'extension Nautilus
+mkdir -p ~/.local/share/nautilus-python/extensions
+cp install/nautilus-python/any2md.py ~/.local/share/nautilus-python/extensions/
+
+# 7. Redémarrer Nautilus
 nautilus -q
 ```
 
@@ -221,7 +232,7 @@ Any2MD 0.1.0
 flowchart LR
     A[Explorateur de fichiers] --> B[Clic droit sur le fichier]
     B --> C{Menu contextuel}
-    C -->|Linux| D[Scripts → Convertir en MD]
+    C -->|Linux| D[Convertir en MD]
     C -->|Windows| E[Convertir en MD]
     C -->|macOS| F[Quick Actions → Convertir en MD]
     D --> G[Fichier .md créé !]
@@ -233,13 +244,13 @@ flowchart LR
 2. **Naviguez** jusqu'au fichier à convertir
 3. **Clic droit** sur le fichier
 4. **Sélectionnez** :
-   - **Linux** : `Scripts` → `Convertir-en-MD` (menu Scripts de Nautilus)
+   - **Linux** : `Convertir en MD` (directement dans le menu contextuel, via l'extension Nautilus Python)
    - **Windows** : `Convertir en MD`
    - **macOS** : `Quick Actions` → `Convertir en MD`
 5. **Patientez** quelques secondes
 6. **Le fichier .md** apparaît dans le même dossier !
 
-> 💡 **Linux** : si l'option n'apparaît pas dans le menu Scripts, redémarrez Nautilus avec `nautilus -q` (ou déconnectez/reconnectez votre session).
+> 💡 **Linux** : si l'option n'apparaît pas, vérifiez que le paquet `python3-nautilus` est installé (`sudo apt install python3-nautilus`), que l'extension est présente dans `~/.local/share/nautilus-python/extensions/any2md.py`, puis redémarrez Nautilus avec `nautilus -q` (ou déconnectez/reconnectez votre session).
 
 ### Méthode 2 : Ligne de commande
 
@@ -340,11 +351,12 @@ find . -name "*.docx" -exec any2md {} \;
 <summary><b>Linux (Nautilus)</b></summary>
 
 ```bash
-# Vérifier que le script existe
-ls -la ~/.local/share/nautilus/scripts/Convertir-en-MD
+# Vérifier que le paquet python3-nautilus est installé (prérequis)
+python3 -c "from gi.repository import Nautilus" && echo OK
+# Sinon : sudo apt install python3-nautilus
 
-# Vérifier les permissions
-chmod +x ~/.local/share/nautilus/scripts/Convertir-en-MD
+# Vérifier que l'extension existe
+ls -la ~/.local/share/nautilus-python/extensions/any2md.py
 
 # Redémarrer Nautilus
 nautilus -q
@@ -413,7 +425,7 @@ Depuis le dossier du projet :
 ./install/install.sh --uninstall
 ```
 
-> ⚠️ **Attention — suppression large** : `--uninstall` supprime **tout** le répertoire `~/.local/share/any2md`, y compris d'éventuels fichiers que vous auriez ajoutés manuellement, ainsi que le lanceur `~/.local/bin/any2md` et le script Nautilus `~/.local/share/nautilus/scripts/Convertir-en-MD`. Un avertissement est affiché ; si vous lancez la commande depuis un **terminal interactif**, une confirmation vous est demandée (répondez `o` pour confirmer, autre chose pour abandonner) — dans un script ou un terminal non interactif, la suppression procède directement. Redémarrez ensuite Nautilus (`nautilus -q`) pour mettre à jour le menu Scripts.
+> ⚠️ **Attention — suppression large** : `--uninstall` supprime **tout** le répertoire `~/.local/share/any2md`, y compris d'éventuels fichiers que vous auriez ajoutés manuellement, ainsi que le lanceur `~/.local/bin/any2md` et l'extension Nautilus `~/.local/share/nautilus-python/extensions/any2md.py`. Un avertissement est affiché ; si vous lancez la commande depuis un **terminal interactif**, une confirmation vous est demandée (répondez `o` pour confirmer, autre chose pour abandonner) — dans un script ou un terminal non interactif, la suppression procède directement. Redémarrez ensuite Nautilus (`nautilus -q`) pour mettre à jour le menu contextuel.
 
 </details>
 

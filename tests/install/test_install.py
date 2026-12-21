@@ -1,12 +1,19 @@
-"""Tests d'intégration Linux (Lot 3) : script Nautilus + installateur.
+"""Tests d'intégration Linux (Lots 3/3b) : extension Nautilus + installateur.
 
 Tous les tests s'exécutent dans un faux HOME (tmp_path) avec un environnement
 contrôlé : rien n'est jamais écrit dans le vrai $HOME. Les scripts bash sont
 exercés via subprocess, comme le ferait Nautilus ou un utilisateur.
 
+L'extension Nautilus Python (install/nautilus-python/any2md.py) est testée
+séparément dans test_extension.py (modules gi/Nautilus mockés) ; on vérifie
+ici qu'elle est installée au bon emplacement par install.sh, retirée par
+--uninstall, et que l'avertissement python3-nautilus absent ne fait pas
+échouer l'installation.
+
 Inclut les tests de sécurité issus de la revue : injection via noms de
-fichiers, noms commençant par « - », gardes HOME, symlinks et refus
-d'écraser un lanceur préexistant.
+fichiers (verrouillée au niveau du callback de l'extension, voir
+test_extension.py), noms commençant par « - », gardes HOME, symlinks et
+refus d'écraser un lanceur préexistant.
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SRC = PROJECT_ROOT / "install"
 VENV_BIN = PROJECT_ROOT / ".venv" / "bin"
 INSTALL_SH = INSTALL_SRC / "install.sh"
-NAUTILUS_SCRIPT = INSTALL_SRC / "nautilus" / "Convertir-en-MD"
+EXTENSION_SRC = INSTALL_SRC / "nautilus-python" / "any2md.py"
 
 SYSTEM_BINS = [Path("/usr/bin"), Path("/bin")]
 
@@ -47,37 +54,19 @@ def _env(home: object, path_entries: list[Path], extra: dict | None = None) -> d
     return env
 
 
-def run_nautilus(
-    args: list,
-    home: Path,
-    path_entries: list[Path],
-    cwd: Path | None = None,
-    extra_env: dict | None = None,
-    timeout: int = 120,
-) -> subprocess.CompletedProcess:
-    """Exécute le script Nautilus du worktree avec des arguments fichiers."""
-    return subprocess.run(
-        ["/bin/bash", str(NAUTILUS_SCRIPT), *[str(a) for a in args]],
-        check=False,
-        env=_env(home, path_entries, extra_env),
-        cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-
-
 def run_installer(
     root: Path,
     home: object,
     *args: str,
     skip_pip: bool = True,
     path_prefix: tuple = (),
+    extra_env: dict | None = None,
     timeout: int = 120,
 ) -> subprocess.CompletedProcess:
     """Exécute une copie de install.sh avec HOME=faux home (stdin non-TTY)."""
-    extra = {"ANY2MD_SKIP_PIP": "1"} if skip_pip else None
+    extra = {"ANY2MD_SKIP_PIP": "1"} if skip_pip else {}
+    if extra_env:
+        extra.update(extra_env)
     return subprocess.run(
         ["bash", str(root / "install" / "install.sh"), *args],
         check=False,
@@ -155,197 +144,12 @@ def fake_project(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _chemins(home: Path) -> tuple[Path, Path, Path]:
-    """Retourne (INSTALL_DIR, BIN_DIR, SCRIPT_DIR) pour un faux HOME."""
+    """Retourne (INSTALL_DIR, BIN_DIR, EXT_DIR) pour un faux HOME."""
     return (
         home / ".local" / "share" / "any2md",
         home / ".local" / "bin",
-        home / ".local" / "share" / "nautilus" / "scripts",
+        home / ".local" / "share" / "nautilus-python" / "extensions",
     )
-
-
-# ---------------------------------------------------------------------------
-# Script Nautilus seul (indépendant de l'installateur)
-# ---------------------------------------------------------------------------
-
-
-def test_script_nautilus_convertit_les_fichiers_selectionnes(tmp_path: Path) -> None:
-    """txt, csv et chemin avec espaces convertis ; répertoire et inexistant ignorés."""
-    home = tmp_path / "home"
-    home.mkdir()
-    work = tmp_path / "docs"
-    work.mkdir()
-
-    txt = work / "note.txt"
-    txt.write_text("Bonjour le monde\n", encoding="utf-8")
-    csv = work / "donnees.csv"
-    csv.write_text("nom,age\nalice,30\n", encoding="utf-8")
-    espace = work / "mon fichier avec espaces.txt"
-    espace.write_text("Contenu espacé\n", encoding="utf-8")
-    dossier = work / "dossier"
-    dossier.mkdir()
-    inexistant = work / "inexistant.txt"
-
-    result = run_nautilus(
-        [txt, csv, espace, dossier, inexistant],
-        home,
-        [VENV_BIN, *SYSTEM_BINS],
-    )
-
-    assert result.returncode == 0, result.stderr
-    # TXT : conversion fallback = copie verbatim du contenu.
-    assert (work / "note.md").read_text(encoding="utf-8") == "Bonjour le monde\n"
-    # CSV : table Markdown (MarkItDown ou fallback), les données sont préservées.
-    csv_md = (work / "donnees.md").read_text(encoding="utf-8")
-    assert "nom" in csv_md
-    assert "alice" in csv_md
-    # Chemin avec espaces : quoting soigné, .md créé à côté.
-    assert (work / "mon fichier avec espaces.md").read_text(
-        encoding="utf-8"
-    ) == "Contenu espacé\n"
-    # Répertoire et fichier inexistant ignorés : aucun .md parasite.
-    assert not (work / "dossier.md").exists()
-    assert not (work / "inexistant.md").exists()
-
-
-def test_script_nautilus_code_1_si_une_conversion_echoue(tmp_path: Path) -> None:
-    """Code retour 1 si au moins une conversion demandée échoue."""
-    home = tmp_path / "home"
-    home.mkdir()
-    work = tmp_path / "docs"
-    work.mkdir()
-    txt = work / "note.txt"
-    txt.write_text("Bonjour\n", encoding="utf-8")
-    # any2md refuse d'écraser une sortie existante sans -f : échec garanti.
-    (work / "note.md").write_text("déjà là\n", encoding="utf-8")
-
-    result = run_nautilus([txt], home, [VENV_BIN, *SYSTEM_BINS])
-
-    assert result.returncode == 1
-
-
-def test_script_nautilus_any2md_absent_du_path(tmp_path: Path) -> None:
-    """any2md absent du PATH : message d'erreur clair sur stderr + exit 1."""
-    home = tmp_path / "home"
-    home.mkdir()
-    stub = tmp_path / "bin-vide"
-    stub.mkdir()  # PATH ne contient aucun any2md ni zenity
-    txt = tmp_path / "note.txt"
-    txt.write_text("Bonjour\n", encoding="utf-8")
-
-    result = run_nautilus([txt], home, [stub])
-
-    assert result.returncode == 1
-    assert "any2md" in result.stderr
-    assert not (tmp_path / "note.md").exists()
-
-
-def test_script_nautilus_notifie_via_zenity_si_disponible(tmp_path: Path) -> None:
-    """any2md absent mais zenity disponible : notification zenity émise."""
-    home = tmp_path / "home"
-    home.mkdir()
-    stub = tmp_path / "bin"
-    stub.mkdir()
-    marker = tmp_path / "zenity-appele"
-    zenity = stub / "zenity"
-    # Chemin absolu pour touch : le PATH du test ne contient que le stub.
-    zenity.write_text(
-        "#!/bin/bash\n/usr/bin/touch " + str(marker) + "\n", encoding="utf-8"
-    )
-    zenity.chmod(0o755)
-    txt = tmp_path / "note.txt"
-    txt.write_text("Bonjour\n", encoding="utf-8")
-
-    result = run_nautilus([txt], home, [stub])
-
-    assert result.returncode == 1
-    assert marker.exists(), "zenity aurait dû être appelé pour notifier l'erreur"
-
-
-def test_script_nautilus_fichiers_commencant_par_tiret(tmp_path: Path) -> None:
-    """Fichiers « -f », « --help », « --version » : conversion RÉELLE exigée.
-
-    Sans le séparateur « -- », argparse parsait ces noms comme des options :
-    --help/--version sortaient en 0 SANS convertir (faux succès silencieux).
-    Testé en chemin relatif (nu) et absolu.
-    """
-    home = tmp_path / "home"
-    home.mkdir()
-    noms = ["-f", "--help", "--version"]
-
-    for mode in ("relatif", "absolu"):
-        work = tmp_path / mode
-        work.mkdir()
-        for nom in noms:
-            (work / nom).write_text(f"contenu de {nom}\n", encoding="utf-8")
-
-        if mode == "relatif":
-            args = noms  # noms nus, résolus par rapport au cwd
-            cwd = work
-        else:
-            args = [str(work / nom) for nom in noms]
-            cwd = tmp_path
-
-        result = run_nautilus(args, home, [VENV_BIN, *SYSTEM_BINS], cwd=cwd)
-
-        assert result.returncode == 0, f"{mode} : {result.stderr}"
-        # Pas d'aide argparse : la conversion a bien eu lieu.
-        assert "usage:" not in result.stdout.lower(), f"{mode} : {result.stdout}"
-        for nom in noms:
-            md = work / f"{nom}.md"
-            assert md.is_file(), f"{mode} : {nom}.md non créé (faux succès ?)"
-            assert md.stat().st_size > 0
-
-
-def test_script_nautilus_injection_noms_de_fichiers(tmp_path: Path) -> None:
-    """Noms piégés : aucune exécution, argv transmis intact à any2md.
-
-    any2md est remplacée par un stub qui journalise ses arguments (séparés
-    par NUL) ; on vérifie qu'aucun fichier PWNED n'est créé et que chaque
-    nom — y compris « $(touch PWNED) », backticks, « ; », newline, guillemets —
-    arrive tel quel dans l'argv, précédé du séparateur « -- ».
-    """
-    home = tmp_path / "home"
-    home.mkdir()
-    stub_bin = tmp_path / "bin"
-    stub_bin.mkdir()
-    log = tmp_path / "argv.log"
-    stub = stub_bin / "any2md"
-    stub.write_text(
-        '#!/bin/bash\nprintf \'%s\\0\' "$@" >> "$ANY2MD_ARGV_LOG"\n',
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-
-    work = tmp_path / "work"
-    work.mkdir()
-    noms = [
-        "$(touch PWNED)",
-        "`touch PWNED`",
-        "; touch PWNED;",
-        "guillemets \" doubles et ' simples",
-        "ligne1\nligne2.txt",
-        "accentué-éàü.txt",
-    ]
-    for nom in noms:
-        (work / nom).write_text("x\n", encoding="utf-8")
-
-    result = run_nautilus(
-        noms,
-        home,
-        [stub_bin],
-        cwd=work,
-        extra_env={"ANY2MD_ARGV_LOG": str(log)},
-    )
-
-    assert result.returncode == 0, result.stderr
-    # argv intact : « -- » puis le nom exact, pour chaque fichier, dans l'ordre.
-    attendu = b"".join(b"--\0" + os.fsencode(nom) + b"\0" for nom in noms)
-    assert log.read_bytes() == attendu
-    # Aucune injection : aucun fichier PWNED nulle part, aucun fichier créé.
-    assert not (work / "PWNED").exists()
-    assert not (tmp_path / "PWNED").exists()
-    assert not (home / "PWNED").exists()
-    assert sorted(p.name for p in work.iterdir()) == sorted(noms)
 
 
 # ---------------------------------------------------------------------------
@@ -353,16 +157,15 @@ def test_script_nautilus_injection_noms_de_fichiers(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_syntaxe_bash_des_deux_scripts() -> None:
-    """bash -n ne signale aucune erreur de syntaxe sur les deux scripts."""
-    for script in (INSTALL_SH, NAUTILUS_SCRIPT):
-        result = subprocess.run(
-            ["bash", "-n", str(script)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"{script.name} : {result.stderr}"
+def test_syntaxe_bash_de_install_sh() -> None:
+    """bash -n ne signale aucune erreur de syntaxe sur install.sh."""
+    result = subprocess.run(
+        ["bash", "-n", str(INSTALL_SH)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_shellcheck_si_disponible() -> None:
@@ -370,14 +173,13 @@ def test_shellcheck_si_disponible() -> None:
     shellcheck = shutil.which("shellcheck")
     if shellcheck is None:
         pytest.skip("shellcheck non disponible sur cette machine")
-    for script in (INSTALL_SH, NAUTILUS_SCRIPT):
-        result = subprocess.run(
-            [shellcheck, str(script)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, f"{script.name} :\n{result.stdout}"
+    result = subprocess.run(
+        [shellcheck, str(INSTALL_SH)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, f"{INSTALL_SH.name} :\n{result.stdout}"
 
 
 # ---------------------------------------------------------------------------
@@ -388,12 +190,12 @@ def test_shellcheck_si_disponible() -> None:
 def test_installation_skip_pip_fichiers_au_bon_endroit(
     fake_project: tuple[Path, Path],
 ) -> None:
-    """Copies, lanceur et script Nautilus installés aux bons emplacements."""
+    """Copies, lanceur et extension Nautilus installés aux bons emplacements."""
     root, home = fake_project
     result = run_installer(root, home)
     assert result.returncode == 0, result.stderr
 
-    install_dir, bin_dir, script_dir = _chemins(home)
+    install_dir, bin_dir, ext_dir = _chemins(home)
 
     assert (install_dir / "any2md" / "cli.py").is_file()
     assert (install_dir / "pyproject.toml").is_file()
@@ -402,15 +204,100 @@ def test_installation_skip_pip_fichiers_au_bon_endroit(
     assert lanceur.is_symlink()
     assert os.readlink(lanceur) == str(install_dir / "venv" / "bin" / "any2md")
 
-    nautilus = script_dir / "Convertir-en-MD"
-    assert nautilus.is_file()
-    assert os.access(nautilus, os.X_OK)
-    assert nautilus.read_text(encoding="utf-8") == NAUTILUS_SCRIPT.read_text(
+    extension = ext_dir / "any2md.py"
+    assert extension.is_file()
+    assert extension.read_text(encoding="utf-8") == EXTENSION_SRC.read_text(
         encoding="utf-8"
     )
 
     # Message récapitulatif final, sans exécuter nautilus -q.
     assert "nautilus -q" in result.stdout
+
+
+def test_installation_avertit_si_python3_nautilus_absent(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """python3-nautilus ABSENT (simulé via ANY2MD_PYTHON_CANDIDATS limité à
+    un stub python3 qui échoue sur l'import gi.repository.Nautilus) :
+    avertissement clair AFFICHÉ, mais l'installation ne échoue PAS (exit 0)
+    et l'extension est copiée."""
+    root, home = fake_project
+    stub_bin = tmp_path / "stub-python-sans-nautilus"
+    stub_bin.mkdir()
+    stub = stub_bin / "python3"
+    # -c « import sys; … » (vérification de version) réussit ; -c contenant
+    # « Nautilus » (test d'import python3-nautilus) échoue.
+    stub.write_text(
+        "#!/bin/bash\n"
+        'if [ "${1:-}" = "-c" ]; then\n'
+        '    case "$2" in\n'
+        "        *Nautilus*) exit 1 ;;\n"
+        "        *) exit 0 ;;\n"
+        "    esac\n"
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+
+    result = run_installer(root, home, extra_env={"ANY2MD_PYTHON_CANDIDATS": str(stub)})
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "python3-nautilus" in sortie
+    assert "sudo apt install python3-nautilus" in sortie
+    assert "nautilus -q" in sortie
+    # L'extension est quand même installée : la CLI reste utilisable.
+    _, _, ext_dir = _chemins(home)
+    assert (ext_dir / "any2md.py").is_file()
+
+
+def test_detection_python3_nautilus_teste_aussi_un_python3_hors_path(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """Faux négatif pyenv/conda : le 1er python3 candidat n'a pas gi mais un
+    AUTRE candidat (ex. /usr/bin/python3 système) l'a → la détection
+    (indicative) réussit, PAS d'avertissement."""
+    root, home = fake_project
+    sans_gi = tmp_path / "py-sans-gi" / "python3"
+    sans_gi.parent.mkdir()
+    sans_gi.write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
+    sans_gi.chmod(0o755)
+    avec_gi = tmp_path / "py-avec-gi" / "python3"
+    avec_gi.parent.mkdir()
+    avec_gi.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    avec_gi.chmod(0o755)
+
+    result = run_installer(
+        root,
+        home,
+        extra_env={"ANY2MD_PYTHON_CANDIDATS": f"{sans_gi} {avec_gi}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "sudo apt install python3-nautilus" not in sortie
+    assert "AVERTISSEMENT" not in result.stderr
+
+
+def test_installation_sans_avertissement_si_python3_nautilus_present(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """python3-nautilus PRESENT (stub python3 qui réussit tout) : pas
+    d'avertissement, installation normale."""
+    root, home = fake_project
+    stub_bin = tmp_path / "stub-python-avec-nautilus"
+    stub_bin.mkdir()
+    stub = stub_bin / "python3"
+    stub.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+
+    result = run_installer(root, home, path_prefix=(stub_bin,))
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "sudo apt install python3-nautilus" not in sortie
+    assert "AVERTISSEMENT" not in result.stderr
 
 
 def test_installation_idempotente(fake_project: tuple[Path, Path]) -> None:
@@ -419,10 +306,12 @@ def test_installation_idempotente(fake_project: tuple[Path, Path]) -> None:
     for _ in range(2):
         result = run_installer(root, home)
         assert result.returncode == 0, result.stderr
-    _, _, script_dir = _chemins(home)
-    nautilus = script_dir / "Convertir-en-MD"
-    assert nautilus.is_file()
-    assert os.access(nautilus, os.X_OK)
+    _, _, ext_dir = _chemins(home)
+    extension = ext_dir / "any2md.py"
+    assert extension.is_file()
+    assert extension.read_text(encoding="utf-8") == EXTENSION_SRC.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_reinstallation_affiche_un_avertissement(
@@ -451,11 +340,11 @@ def test_desinstallation_supprime_tout(fake_project: tuple[Path, Path]) -> None:
     sortie = result.stdout + result.stderr
     assert "Suppression de tout le répertoire" in sortie
 
-    install_dir, bin_dir, script_dir = _chemins(home)
+    install_dir, bin_dir, ext_dir = _chemins(home)
     assert not install_dir.exists() and not install_dir.is_symlink()
     lanceur = bin_dir / "any2md"
     assert not lanceur.exists() and not lanceur.is_symlink()
-    assert not (script_dir / "Convertir-en-MD").exists()
+    assert not (ext_dir / "any2md.py").exists()
 
 
 def test_desinstallation_sur_installation_inexistante(
@@ -465,6 +354,82 @@ def test_desinstallation_sur_installation_inexistante(
     root, home = fake_project
     result = run_installer(root, home, "--uninstall")
     assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Migration de l'ancien script Lot 3 (sous-menu « Scripts »)
+# ---------------------------------------------------------------------------
+
+
+def _installer_ancien_script_lot3(home: Path) -> tuple[Path, Path, Path]:
+    """Crée ~/.local/share/nautilus/scripts/ avec l'ancien script Lot 3 et
+    un script personnel ; retourne (scripts_dir, ancien, personnel)."""
+    scripts_dir = home / ".local" / "share" / "nautilus" / "scripts"
+    scripts_dir.mkdir(parents=True)
+    ancien = scripts_dir / "Convertir-en-MD"
+    ancien.write_text("#!/bin/bash\n# ancien script Lot 3\n", encoding="utf-8")
+    ancien.chmod(0o755)
+    personnel = scripts_dir / "mon-script-perso"
+    personnel.write_text("#!/bin/bash\n# à préserver\n", encoding="utf-8")
+    return scripts_dir, ancien, personnel
+
+
+def test_installation_retire_l_ancien_script_lot3(
+    fake_project: tuple[Path, Path],
+) -> None:
+    """MAJEUR revue : chez un utilisateur ayant installé le Lot 3, l'ancien
+    script « Convertir-en-MD » du sous-menu Scripts est supprimé à l'install
+    3b (avertissement explicite) pour éviter le DOUBLON avec l'extension ;
+    les AUTRES scripts du répertoire sont préservés."""
+    root, home = fake_project
+    _, ancien, personnel = _installer_ancien_script_lot3(home)
+
+    result = run_installer(root, home)
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "Ancien script du Lot 3" in sortie
+    assert not ancien.exists() and not ancien.is_symlink()
+    assert personnel.read_text(encoding="utf-8") == "#!/bin/bash\n# à préserver\n"
+    # Et l'extension top-level est bien installée à côté.
+    _, _, ext_dir = _chemins(home)
+    assert (ext_dir / "any2md.py").is_file()
+
+
+def test_desinstallation_retire_aussi_l_ancien_script_lot3(
+    fake_project: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """--uninstall retire également l'ancien script Lot 3 s'il est présent
+    (cas d'un utilisateur Lot 3 n'ayant jamais lancé l'install 3b). Variante
+    symlink : seul le LIEN est supprimé, sa cible est préservée, ainsi que
+    les scripts personnels."""
+    root, home = fake_project
+    scripts_dir, ancien, personnel = _installer_ancien_script_lot3(home)
+    # Variante : l'ancien script est un symlink vers une cible précieuse.
+    cible = tmp_path / "cible-precieuse.txt"
+    cible.write_text("ne pas supprimer\n", encoding="utf-8")
+    ancien.unlink()
+    ancien.symlink_to(cible)
+
+    result = run_installer(root, home, "--uninstall")
+
+    assert result.returncode == 0, result.stderr
+    sortie = result.stdout + result.stderr
+    assert "Ancien script du Lot 3" in sortie
+    assert not ancien.exists() and not ancien.is_symlink()
+    assert cible.read_text(encoding="utf-8") == "ne pas supprimer\n"
+    assert personnel.is_file()
+    assert scripts_dir.is_dir(), "le répertoire scripts/ lui-même est préservé"
+
+
+def test_installation_sans_ancien_script_pas_d_avertissement_migration(
+    fake_project: tuple[Path, Path],
+) -> None:
+    """Sans ancien script Lot 3 présent : aucun avertissement de migration."""
+    root, home = fake_project
+    result = run_installer(root, home)
+    assert result.returncode == 0, result.stderr
+    assert "Ancien script du Lot 3" not in result.stdout + result.stderr
 
 
 def test_desinstallation_tty_refus_ne_supprime_rien(
@@ -489,7 +454,7 @@ def test_desinstallation_tty_acceptee_supprime_tout(
     """Sur un TTY, répondre « o » confirme la suppression."""
     root, home = fake_project
     assert run_installer(root, home).returncode == 0
-    install_dir, bin_dir, script_dir = _chemins(home)
+    install_dir, bin_dir, ext_dir = _chemins(home)
 
     sortie, code = run_installer_tty(root, home, "--uninstall", reponse=b"o\n")
 
@@ -498,7 +463,7 @@ def test_desinstallation_tty_acceptee_supprime_tout(
     assert "Désinstallation terminée" in sortie
     assert not install_dir.exists()
     assert not (bin_dir / "any2md").is_symlink()
-    assert not (script_dir / "Convertir-en-MD").exists()
+    assert not (ext_dir / "any2md.py").exists()
 
 
 @pytest.mark.parametrize(
@@ -715,9 +680,9 @@ def test_reinstallation_venv_symlink_preserve_la_cible(
 
 @pytest.mark.slow
 def test_installation_complete_reelle(fake_project: tuple[Path, Path]) -> None:
-    """Chaîne complète une fois : venv + pip + lanceur + script Nautilus installé."""
+    """Chaîne complète une fois : venv + pip + lanceur + extension Nautilus."""
     root, home = fake_project
-    install_dir, bin_dir, _ = _chemins(home)
+    install_dir, bin_dir, ext_dir = _chemins(home)
     # Un venv « obsolète » préexistant doit être purgé par la réinstallation.
     venv = install_dir / "venv"
     venv.mkdir(parents=True)
@@ -742,14 +707,23 @@ def test_installation_complete_reelle(fake_project: tuple[Path, Path]) -> None:
     assert version.returncode == 0, version.stderr
     assert "Any2MD 0.1.0" in version.stdout
 
-    # Le script Nautilus installé convertit un fichier réel (chemin avec espaces).
+    # L'extension Nautilus est installée au bon emplacement (le clic
+    # graphique reste à valider manuellement sur une session doté de
+    # python3-nautilus).
+    extension = ext_dir / "any2md.py"
+    assert extension.is_file()
+    assert extension.read_text(encoding="utf-8") == EXTENSION_SRC.read_text(
+        encoding="utf-8"
+    )
+
+    # Le lanceur any2md converdit directement un fichier réel (chemin avec
+    # espaces), comme le fera le callback « activate » de l'extension.
     work = root.parent / "docs"
     work.mkdir()
     txt = work / "mon fichier.txt"
     txt.write_text("Conversion complète\n", encoding="utf-8")
-    nautilus = home / ".local" / "share" / "nautilus" / "scripts" / "Convertir-en-MD"
     conversion = subprocess.run(
-        ["/bin/bash", str(nautilus), str(txt)],
+        [str(bin_dir / "any2md"), "--", str(txt)],
         check=False,
         env=_env(home, [bin_dir, *SYSTEM_BINS]),
         stdin=subprocess.DEVNULL,

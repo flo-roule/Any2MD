@@ -15,7 +15,7 @@ graph TB
     end
 
     subgraph "Intégration OS native"
-        B -->|Linux| C[Nautilus Scripts]
+        B -->|Linux| C[Extension Nautilus Python]
         B -->|Windows| D[Registry Context Menu]
         B -->|macOS| E[Automator Quick Action]
     end
@@ -354,7 +354,7 @@ graph LR
         subgraph "Linux"
             A1[~/.local/bin/any2md]
             A2[~/.local/share/any2md/]
-            A3[~/.local/share/nautilus/scripts/]
+            A3[~/.local/share/nautilus-python/extensions/]
         end
 
         subgraph "Windows"
@@ -392,20 +392,30 @@ graph LR
 sequenceDiagram
     participant U as Utilisateur
     participant N as Nautilus
-    participant S as Script
+    participant E as Extension any2md.py
     participant A as any2md
 
-    U->>N: Clic droit sur fichier
-    N->>N: Charge scripts depuis
-    Note over N: ~/.local/share/nautilus/scripts/
-    N->>U: Affiche menu Scripts
-    U->>N: Clique "Convertir-en-MD"
-    N->>S: Exécute avec $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
-    S->>S: Boucle sur "$@"
-    S->>A: any2md "fichier" &
+    U->>N: Clic droit sur fichier(s)
+    N->>N: Charge les extensions Python
+    Note over N: ~/.local/share/nautilus-python/extensions/
+    Note over N: (requiert python3-nautilus)
+    N->>E: get_file_items(fichiers)
+    E->>E: Filtre : fichiers réguliers
+    Note over E: locaux uniquement (schème file)
+    E-->>N: Item « Convertir en MD »
+    N->>U: Affiche l'item dans le menu
+    Note over N: contextuel (niveau racine)
+    U->>N: Clique "Convertir en MD"
+    N->>E: Signal « activate »
+    E->>A: subprocess.run(["any2md", "--", chemin])
+    Note over E,A: Séquentiel, liste d'arguments,
+    Note over E,A: jamais shell=True
     A->>A: Conversion...
-    A-->>S: Code retour
-    S-->>N: Fin script
+    A-->>E: Code retour
+    E->>E: Collecte les échecs
+    opt zenity disponible et échecs
+        E->>U: Notification zenity récapitulative
+    end
     N->>U: Fichier .md visible
 ```
 
@@ -630,7 +640,7 @@ gantt
     Tests unitaires              :a5, after a4, 3d
 
     section Phase 2 - Linux
-    Script Nautilus              :b1, after a5, 2d
+    Extension Nautilus             :b1, after a5, 2d
     Installateur Linux           :b2, after b1, 3d
     Tests integration Linux      :b3, after b2, 2d
 
@@ -663,7 +673,7 @@ graph LR
     end
 
     subgraph "Lot 3 - Linux"
-        C1[Script Nautilus]
+        C1[Extension Nautilus]
         C2[Installateur sh]
     end
 

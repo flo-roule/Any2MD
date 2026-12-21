@@ -11,6 +11,7 @@
 | [1](#lot-1--fondations) | Structure + CLI basique | P0 | 2j | — | ✅ |
 | [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ✅ |
 | [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ✅ |
+| [3b](#lot-3b--entrée-top-level) | Entrée top-level « Convertir en MD » (extension Nautilus) | P0 | 1j | Lot 3 | ✅ |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
 | [5](#lot-5--macos) | Support macOS | P1 | 2j | Lot 4 | ⬜ |
 | [6](#lot-6--pandoc-et-quality) | Pandoc + CI + Polish | P2 | 3j | Lot 5 | ⬜ |
@@ -176,6 +177,8 @@ python -m any2md tests/fixtures/sample.docx
 
 ## Lot 3 — Intégration Linux
 
+> **Remplacé par le Lot 3b** pour le menu contextuel : l'option « Convertir en MD » est désormais une extension Nautilus en top-level (plus dans le sous-menu « Scripts »). L'installateur 3b migre les installations du Lot 3 (suppression de l'ancien script). Les éléments ci-dessous décrivent l'état du Lot 3 à sa validation.
+
 **Objectif** : Ajouter l'option "Convertir en MD" dans le menu contextuel de Nautilus.
 
 ### Fichiers à créer
@@ -236,6 +239,23 @@ nautilus -q
 - [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : installation réelle (`./install/install.sh`) puis clic droit dans Nautilus → Scripts → Convertir-en-MD (critères 3.1/3.2 graphiques). Tout le reste est validé automatiquement en faux HOME (232 tests).
 
 > Revue à froid SÉCURITÉ effectuée (profil puissant) : refus initial puis contre-revue APPROUVÉE. Correctifs : séparateur `--` dans le script Nautilus (faux succès sur fichiers nommés `--help`), HOME canonisé + absolu requis (bypass `/.` fermé), refus d'écraser un lanceur étranger, purge du venv à la réinstallation, avertissements de comportement destructif alignés dans la doc. 19 tests de sécurité ajoutés (injection, gardes HOME, symlinks, TTY). 3 mineurs de contre-revue corrigés par l'agent principal (HOME relatif refusé + test, commentaire de garde honnête, limite symlinks intermédiaires documentée). Limite connue : un répertoire intermédiaire symlinké est traversé par rm -rf (documenté dans install.sh).
+
+---
+
+## Lot 3b — Entrée top-level « Convertir en MD »
+
+**Objectif** : remplacer le script du sous-menu « Scripts » par une **extension Nautilus Python** affichant « Convertir en MD » directement dans le menu contextuel (décision utilisateur validée). Prérequis système : `python3-nautilus` (installation `sudo apt` par l'utilisateur).
+
+### Changements
+
+- [x] Créer `install/nautilus-python/any2md.py` (item top-level, filtrage fichiers réguliers locaux, multi-sélection, callback `any2md -- <chemin>` sans shell, notification zenity optionnelle)
+- [x] `install.sh` : installe l'extension dans `~/.local/share/nautilus-python/extensions/`, avertit si `python3-nautilus` absent (sans échec), `--uninstall` la retire
+- [x] Supprimer `install/nautilus/Convertir-en-MD` (validé utilisateur) et ses références (install.sh, tests, docs)
+- [x] Tests : extension chargée avec `gi`/Nautilus mockés (label, filtrage, argv intacts sur noms piégeux), installateur mis à jour, test slow adapté
+- [x] Docs alignées (utilisateur, technique, diagrammes, README)
+- [ ] **Validation visuelle RESTE À FAIRE par l'utilisateur** : `./install/install.sh`, `nautilus -q`, clic droit → « Convertir en MD » visible hors sous-menu (`python3-nautilus` déjà présent sur sa machine)
+
+> Revue à froid (profil puissant) : refus initial (freeze UI Nautilus, UnicodeDecodeError non gérée, absence de migration de l'ancien script) puis corrections et **contre-revue APPROUVÉE « fusionnable une fois commité »**. Correctifs : travail déporté en thread daemon avec timeout 300 s (handler retourne en ~1 ms), `errors="replace"` + ValueError attrapé, migration chirurgicale de l'ancien script Lot 3 à l'install et au uninstall, `get_background_items`, détection multi-python. 259 tests verts, test slow réel vert. Mineurs acceptés en suivi : double-clic → 2 threads (fausse notif d'erreur), thread daemon interrompu si Nautilus quitte. Limite documentée : Nautilus 43+ requis (Ubuntu 22.04 non supporté pour l'extension).
 
 ---
 

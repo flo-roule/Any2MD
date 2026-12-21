@@ -42,7 +42,7 @@ graph TB
     end
 
     subgraph "Intégration OS"
-        B -->|Linux| C[Nautilus Script]
+        B -->|Linux| C[Extension Nautilus Python]
         B -->|Windows| D[Registry Context Menu]
         B -->|macOS| E[Automator Quick Action]
     end
@@ -157,7 +157,7 @@ graph LR
 
     C --> C1[install.sh]
     C --> C2[install.ps1]
-    C --> C3[nautilus/]
+    C --> C3[nautilus-python/]
     C --> C4[windows/]
     C --> C5[macos/]
 
@@ -434,35 +434,75 @@ def get_converter(file_format: FileFormat) -> BaseConverter:
 
 ### Linux — Nautilus
 
+L'option « Convertir en MD » est fournie par une **extension Nautilus Python**
+(`install/nautilus-python/any2md.py`), chargée par Nautilus via le paquet
+**python3-nautilus**. Elle affiche l'item **directement dans le menu
+contextuel** (niveau racine, pas dans le sous-menu « Scripts »).
+
 ```mermaid
 flowchart LR
     A[Utilisateur] --> B[Clic droit
-    dans Nautilus]
-    B --> C{Menu
-    Scripts}
-    C --> D[Convertir-en-MD]
-    D --> E[Script bash]
-    E --> F[any2md "$@"]
-    F --> G[Conversion]
+dans Nautilus]
+    B --> C[Menu contextuel
+niveau racine]
+    C --> D[Convertir en MD
+extension Nautilus Python]
+    D --> E[subprocess.run
+any2md -- chemin
+sans shell]
+    E --> F[Conversion]
 ```
+
+**Prérequis :** le paquet `python3-nautilus` (modules `gi.repository.Nautilus`
+et `gi.repository.GObject`) **et Nautilus 43+** (API 4.x). Limite assumée :
+Nautilus ≤ 42 (typelib 3.0, Ubuntu 22.04) n'est **pas supporté** par
+l'extension — pas de repli 3.0 (non vérifiable réellement, risque de faux
+support) ; la CLI reste utilisable. Sans python3-nautilus utilisable,
+Nautilus ne charge pas l'extension : l'installateur affiche un avertissement
+(test indicatif sur `python3` du PATH **et** `/usr/bin/python3`, namespace
+Nautilus 4.x requis) sans faire échouer l'installation (la CLI reste
+utilisable). L'extension appelle `gi.require_version("Nautilus", "4.1")`
+(avec repli sur `"4.0"` si 4.1 est indisponible) **avant** `from gi.repository
+import Nautilus, GObject` : cela évite le PyGIWarning de gi et garantit le
+chargement de la bonne version d'API (compat Nautilus 43/44 → 4.0, 45+ → 4.1).
 
 **Installation :**
 ```bash
-mkdir -p ~/.local/share/nautilus/scripts
-cp install/nautilus/Convertir-en-MD ~/.local/share/nautilus/scripts/
-chmod +x ~/.local/share/nautilus/scripts/Convertir-en-MD
+sudo apt install python3-nautilus   # prérequis du menu contextuel
+mkdir -p ~/.local/share/nautilus-python/extensions
+cp install/nautilus-python/any2md.py ~/.local/share/nautilus-python/extensions/
 nautilus -q  # Redémarrer Nautilus
 ```
 
-**Script (`install/nautilus/Convertir-en-MD`) :**
-```bash
-#!/bin/bash
-for file in "$@"; do
-    if [ -f "$file" ]; then
-        any2md "$file" &
-    fi
-done
+**Extension (`install/nautilus-python/any2md.py`, extrait) :**
+```python
+class Any2MDMenuProvider(GObject.GObject, Nautilus.MenuProvider):
+    def get_file_items(self, *args):
+        # Dernier argument = liste des Nautilus.FileInfo (compat
+        # anciennes/nouvelles API). Item affiché si AU MOINS un fichier
+        # régulier LOCAL (schème « file », pas un répertoire).
+        ...
+        item = Nautilus.MenuItem(
+            name="Any2MD::convertir_en_md",
+            label="Convertir en MD",
+            tip="Convertit le(s) fichier(s) sélectionné(s) en Markdown (.md)",
+            icon="text-x-generic",
+        )
+        item.connect("activate", _on_activate)
+        return [item]
 ```
+
+Le handler « activate » **retourne immédiatement** : le travail est déporté
+dans un `threading.Thread` daemon (pour ne jamais geler l'UI Nautilus). Dans
+le thread, le callback appelle `subprocess.run(["any2md", "--", chemin])`
+**séquentiellement, en liste d'arguments, jamais shell=True**, avec
+`errors="replace"` (sortie non-UTF-8 tolérée) et un **timeout explicite de
+300 s** (`TIMEOUT_CONVERSION_SECONDES`, processus tué au-delà) : les noms de
+fichiers piégeux sont transmis intacts et un any2md qui pend est borné. Les
+échecs sont collectés et résumés dans une notification **zenity** appelée
+depuis le thread, uniquement si zenity est disponible (sinon, rien de
+bloquant). `get_background_items` retourne `[]` (clic dans le vide : aucun
+item).
 
 ### Windows — Registry
 

@@ -29,6 +29,8 @@ chmod +x install/install.sh
 ./install/install.sh
 ```
 
+> 💡 **Linux — menu contextuel** : l'option « Convertir en MD » est fournie par une extension Nautilus Python qui nécessite le paquet `python3-nautilus` (`sudo apt install python3-nautilus`), puis `nautilus -q` pour redémarrer Nautilus. Sans lui, la commande `any2md` reste utilisable en ligne de commande.
+
 **Windows (PowerShell admin) :**
 ```powershell
 git clone https://github.com/votre-username/Any2MD.git
@@ -39,7 +41,7 @@ cd Any2MD
 ### Utilisation
 
 1. **Clic droit** sur un fichier dans votre gestionnaire de fichiers
-2. **Sélectionnez** "Convertir en MD" (ou Scripts → Convertir en MD sur Linux)
+2. **Sélectionnez** "Convertir en MD" (directement dans le menu contextuel, y compris sur Linux via l'extension Nautilus)
 3. **Le fichier .md** apparaît dans le même dossier !
 
 Ou en ligne de commande :
@@ -81,7 +83,7 @@ Voir la [liste complète](docs/utilisateur.md#formats-supportés) dans le guide 
 ```mermaid
 graph LR
     A[Clic droit] --> B{OS ?}
-    B -->|Linux| C[Nautilus]
+    B -->|Linux| C[Extension Nautilus]
     B -->|Windows| D[Registry]
     B -->|macOS| E[Automator]
     C --> F[any2md CLI]
