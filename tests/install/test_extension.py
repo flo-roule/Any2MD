@@ -1,4 +1,4 @@
-"""Tests de l'extension Nautilus Python « Convertir en MD » (Lot 3b).
+"""Tests de l'extension Nautilus Python « Convertir en MD » (Lots 3b + 3c).
 
 L'extension (install/nautilus-python/any2md.py) n'est PAS chargeable ici :
 python3-nautilus n'est pas installable dans cet environnement. Elle est donc
@@ -21,6 +21,18 @@ le vide), et surtout la SÉCURITÉ et la ROBUSTESSE du callback « activate » :
 - sortie non-UTF-8 d'any2md (UnicodeDecodeError) : le lot n'avorte pas ;
 - échecs gérés sans exception non maîtrisée, notification zenity
   récapitulative uniquement si zenity existe.
+
+Lot 3c (fenêtre de progression + Annuler + verrou anti-concurrence) :
+
+- pilotage de ``zenity --progress --pulsate`` par pipes (lignes « # … » par
+  fichier, stdin fermé en fin de lot), UNIQUEMENT avec des mocks ou un STUB
+  zenity — JAMAIS le vrai binaire zenity (présente sur certaines machines) ;
+- bouton Annuler : any2md passé à Popen (tuable), surveillance du poll()
+  de zenity, lot arrêté + notification « annulée », timeout préservé ;
+- repli silencieux si zenity absent (FileNotFoundError) ou si le pilotage
+  zenity échoue en cours de route (la conversion ne doit jamais échouer
+  à cause de la fenêtre) ;
+- verrou anti-concurrence non bloquant (double-clic → un seul lot).
 """
 
 from __future__ import annotations
@@ -29,6 +41,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import threading
 import time
 import types
 from pathlib import Path
@@ -232,27 +245,170 @@ def _activer_et_attendre(item, timeout: float = 10.0):
     return thread
 
 
-def _fake_subprocess(monkeypatch, extension, run_impl) -> list:
-    """Remplace extension.subprocess par un factice ; retourne la liste des appels.
+class _FakeStdin:
+    """stdin factice d'un Popen : enregistre les lignes écrites + état de
+    fermeture (inspectable après coup, contrairement à io.StringIO fermé).
 
-    ``run_impl(args, kwargs)`` doit retourner un subprocess.CompletedProcess
-    (ou lever une exception). Seuls ``run``, ``SubprocessError`` et
-    ``TimeoutExpired`` sont exposés, comme le fait le module subprocess réel
-    pour l'extension.
+    ``lever_apres_lignes`` (optionnel) simule une panne du pipe : toute
+    écriture à partir de ce nombre de lignes lève BrokenPipeError.
+    ``lever_exception`` (optionnel) : exception levée à la prochaine
+    écriture/flush (ex. BlockingIOError pour simuler un stdin non bloquant
+    saturé, revue S14). ``tentatives`` compte les appels à write().
+    ``fileno()`` retourne un VRAI fd (pair de pipe) pour que
+    os.set_blocking() de l'extension fonctionne sur le factice.
     """
-    appels = []
+
+    def __init__(self):
+        self.lignes = []
+        self.closed = False
+        self.lever_apres_lignes = None
+        self.lever_exception = None
+        self.tentatives = 0
+        self._tampon = ""
+        self._fd_lecture, self._fd_ecriture = os.pipe()
+
+    def fileno(self):
+        return self._fd_ecriture
+
+    def _verifier_panne(self):
+        if self.lever_exception is not None:
+            raise self.lever_exception
+        if (
+            self.lever_apres_lignes is not None
+            and len(self.lignes) >= self.lever_apres_lignes
+        ):
+            raise BrokenPipeError("pipe zenity cassé (simulé)")
+
+    def write(self, texte):
+        self.tentatives += 1
+        if self.closed:
+            raise ValueError("écriture dans un stdin fermé")
+        self._verifier_panne()
+        self._tampon += texte
+        while "\n" in self._tampon:
+            ligne, self._tampon = self._tampon.split("\n", 1)
+            self.lignes.append(ligne)
+
+    def flush(self):
+        if self.closed:
+            raise ValueError("flush d'un stdin fermé")
+        self._verifier_panne()
+
+    def close(self):
+        self.closed = True
+        # Garde anti double-close : les numéros de fd peuvent être RÉUTILISÉS
+        # par un autre pipe entre deux close() — ne jamais refermer deux fois.
+        if getattr(self, "_fds_fermees", False):
+            return
+        self._fds_fermees = True
+        for fd in (self._fd_lecture, self._fd_ecriture):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+class _FakeProcessus:
+    """subprocess.Popen factice.
+
+    - ``communicate()`` délègue à ``run_impl`` (qui retourne un
+      ``subprocess.CompletedProcess`` ou lève une exception, comme les
+      anciens ``run_impl`` de ces tests) et fixe ``returncode`` ;
+    - ``stdin`` est un ``_FakeStdin`` quand ``stdin=PIPE`` est passé (fenêtre
+      zenity --progress : les lignes « # … » pilotées sont inspectables) ;
+    - ``poll()`` retourne ``returncode`` (None = encore vivant), sauf si un
+      ``zenity_poll`` personnalisé est fourni (simuler un clic « Annuler » :
+      retourner 1).
+    """
+
+    def __init__(self, args, kwargs, run_impl, zenity_poll=None):
+        self.args = list(args)
+        self.kwargs = dict(kwargs)
+        self._run_impl = run_impl
+        self._zenity_poll = zenity_poll
+        self.returncode = None
+        self.killed = False
+        # PAS de pid réel : os.killpg(None, …) lèvera TypeError dans
+        # _tuer_processus → repli sur proc.kill(). Surtout ne jamais mettre
+        # un pid réel ici (risque de signaler un vrai groupe de processus).
+        self.pid = None
+        self.stdin = _FakeStdin() if kwargs.get("stdin") is not None else None
+        self.stdout = None
+        self.stderr = None
+
+    def communicate(self, timeout=None):
+        if self.returncode is not None:
+            return ("", "")
+        resultat = self._run_impl(self.args, self.kwargs)
+        self.returncode = resultat.returncode
+        return (resultat.stdout or "", resultat.stderr or "")
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def poll(self):
+        if self._zenity_poll is not None:
+            return self._zenity_poll(self)
+        return self.returncode
+
+
+class _JournalAppels(list):
+    """Journal des appels subprocess : liste de tuples (args, kwargs), plus
+    ``procs`` — les processus factices créés par Popen (stdin inspectable,
+    drapeau ``killed``)."""
+
+    def __init__(self):
+        super().__init__()
+        self.procs = []
+
+
+def _fake_subprocess(
+    monkeypatch, extension, run_impl, zenity_poll=None
+) -> _JournalAppels:
+    """Remplace extension.subprocess par un factice ; retourne le journal.
+
+    Le factice expose ``run`` (notifications zenity), ``Popen`` (conversions
+    any2md + fenêtre de progression zenity), ``PIPE``, ``SubprocessError`` et
+    ``TimeoutExpired`` — comme le module subprocess réel pour l'extension.
+    Chaque appel (run ou Popen) est journalisé ; les processus factices sont
+    accessibles via ``journal.procs``.
+
+    ``run_impl(args, kwargs)`` est appelé au premier ``communicate()`` de
+    chaque processus : il retourne un ``subprocess.CompletedProcess`` ou lève
+    une exception. ``zenity_poll(proc)`` (optionnel) personnalise le
+    ``poll()`` de la fenêtre zenity --progress UNIQUEMENT, pour simuler un
+    clic « Annuler » (retourner 1) ou une fenêtre vivante (retourner None).
+    """
+    journal = _JournalAppels()
 
     def fake_run(args, **kwargs):
-        appels.append((list(args), dict(kwargs)))
+        journal.append((list(args), dict(kwargs)))
         return run_impl(args, kwargs)
+
+    def fake_popen(args, **kwargs):
+        args = list(args)
+        poll = None
+        if zenity_poll is not None and args[:1] == ["zenity"] and "--progress" in args:
+            poll = zenity_poll
+        proc = _FakeProcessus(args, kwargs, run_impl, zenity_poll=poll)
+        journal.append((proc.args, proc.kwargs))
+        journal.procs.append(proc)
+        return proc
 
     factice = types.SimpleNamespace(
         run=fake_run,
+        Popen=fake_popen,
+        PIPE=subprocess.PIPE,
+        DEVNULL=subprocess.DEVNULL,
         SubprocessError=subprocess.SubprocessError,
         TimeoutExpired=subprocess.TimeoutExpired,
     )
     monkeypatch.setattr(extension, "subprocess", factice)
-    return appels
+    return journal
 
 
 def _sans_zenity(monkeypatch, extension) -> None:
@@ -498,6 +654,10 @@ def test_activate_retourne_immediatement_travail_en_thread(
             "any2md": f'#!/bin/bash\nsleep 5\n/usr/bin/touch "{fin}"\n',
         },
     )
+    # Sécurité : zenity est RÉELLEMENT installé sur certaines machines — on
+    # l'interdit ici (aucune fenêtre, aucune notification) pour que ce test
+    # ne lance JAMAIS le vrai binaire zenity.
+    _sans_zenity(monkeypatch, extension)
 
     fichier = tmp_path / "note.txt"
     fichier.write_text("Bonjour\n", encoding="utf-8")
@@ -758,8 +918,10 @@ def test_callback_unicode_decode_error_interceptee_en_defense(
 
     any2md_appels = [args for args, _ in appels if args[0] == "any2md"]
     assert len(any2md_appels) == 3, "le lot ne doit pas avorter"
-    zenity_appels = [args for args, _ in appels if args[0] == "zenity"]
-    assert len(zenity_appels) == 1, "UNE notification récapitulative attendue"
+    zenity_notifs = [
+        args for args, _ in appels if args[0] == "zenity" and "--progress" not in args
+    ]
+    assert len(zenity_notifs) == 1, "UNE notification récapitulative attendue"
 
 
 def test_callback_echec_any2md_sans_exception(extension, tmp_path, monkeypatch) -> None:
@@ -818,17 +980,20 @@ def test_callback_zenity_recapitulatif_si_disponible(
     item = _items(extension, infos)[0]
     _activer_et_attendre(item)
 
-    zenity_appels = [args for args, _ in appels if args[0] == "zenity"]
-    assert len(zenity_appels) == 1, "UNE notification récapitulative attendue"
-    texte = " ".join(zenity_appels[0])
-    assert "--error" in zenity_appels[0]
+    zenity_notifs = [
+        args for args, _ in appels if args[0] == "zenity" and "--progress" not in args
+    ]
+    assert len(zenity_notifs) == 1, "UNE notification récapitulative attendue"
+    texte = " ".join(zenity_notifs[0])
+    assert "--error" in zenity_notifs[0]
     assert "ko.txt" in texte
     assert "ok.txt" not in texte
 
 
 def test_callback_succes_total_sans_zenity(extension, tmp_path, monkeypatch) -> None:
     """Toutes les conversions réussissent : aucune notification, même si
-    zenity est disponible."""
+    zenity est disponible (la fenêtre de progression --progress n'est PAS
+    une notification)."""
     fichier = tmp_path / "note.txt"
     fichier.write_text("Bonjour\n", encoding="utf-8")
     appels = _fake_subprocess(monkeypatch, extension, _ok)
@@ -837,4 +1002,893 @@ def test_callback_succes_total_sans_zenity(extension, tmp_path, monkeypatch) -> 
     item = _items(extension, [FakeFileInfo(str(fichier))])[0]
     _activer_et_attendre(item)
 
-    assert [args for args, _ in appels] == [["any2md", "--", str(fichier)]]
+    any2md_appels = [args for args, _ in appels if args[0] == "any2md"]
+    assert any2md_appels == [["any2md", "--", str(fichier)]]
+    zenity_notifs = [
+        args for args, _ in appels if args[0] == "zenity" and "--progress" not in args
+    ]
+    assert zenity_notifs == [], "succès total : aucune notification"
+
+
+# ---------------------------------------------------------------------------
+# Lot 3c — Fenêtre de progression zenity (pilotage par pipes, mocks)
+# ---------------------------------------------------------------------------
+
+
+def _infos_fichiers(tmp_path: Path, noms) -> list:
+    """Crée les fichiers dans tmp_path et retourne les FakeFileInfo."""
+    infos = []
+    for nom in noms:
+        chemin = tmp_path / nom
+        chemin.write_text(f"contenu {nom}\n", encoding="utf-8")
+        infos.append(FakeFileInfo(str(chemin)))
+    return infos
+
+
+def _procs_any2md(journal) -> list:
+    return [p for p in journal.procs if p.args[0] == "any2md"]
+
+
+def _procs_fenetre(journal) -> list:
+    return [
+        p for p in journal.procs if p.args[0] == "zenity" and "--progress" in p.args
+    ]
+
+
+def _notifs_zenity(journal) -> list:
+    """Appels zenity HORS fenêtre de progression (notifications)."""
+    return [
+        args for args, _ in journal if args[0] == "zenity" and "--progress" not in args
+    ]
+
+
+def test_fenetre_progression_lignes_hash_par_fichier(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c : zenity est lancé avec --progress --pulsate (stdin=PIPE, sans
+    --no-cancel) ; une ligne « # Conversion de « nom » (i/n) » est écrite
+    dans l'ordre pour chaque fichier d'un lot de 3 ; stdin est fermé à la
+    fin (fermeture de la fenêtre)."""
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    fenetres = _procs_fenetre(journal)
+    assert len(fenetres) == 1, "UNE fenêtre de progression attendue"
+    fenetre = fenetres[0]
+    assert "--progress" in fenetre.args
+    assert "--pulsate" in fenetre.args, "barre animée (activité), pas de % réel"
+    assert "--no-cancel" not in fenetre.args, "le bouton Annuler doit être visible"
+    assert fenetre.kwargs.get("stdin") == subprocess.PIPE
+    assert fenetre.stdin.lignes == [
+        "# Conversion de « a.txt » (1/3)",
+        "# Conversion de « b.txt » (2/3)",
+        "# Conversion de « c.txt » (3/3)",
+    ]
+    assert fenetre.stdin.closed, "stdin fermé en fin de lot → fenêtre fermée"
+    # Les conversions ont bien eu lieu, dans l'ordre.
+    assert [p.args for p in _procs_any2md(journal)] == [
+        ["any2md", "--", str(tmp_path / nom)] for nom in noms
+    ]
+
+
+def test_fenetre_absente_si_zenity_introuvable_au_popen(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c : zenity trouvé par which() mais FileNotFoundError au Popen →
+    repli silencieux : conversion IDENTIQUE à avant, aucune exception, aucune
+    fenêtre."""
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    # Simule un zenity introuvable AU LANCEMENT (FileNotFoundError au Popen).
+    factice = extension.subprocess
+    vrai_popen = factice.Popen
+
+    def popen(args, **kwargs):
+        if list(args)[:1] == ["zenity"]:
+            raise FileNotFoundError("zenity")
+        return vrai_popen(args, **kwargs)
+
+    factice.Popen = popen
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert _procs_fenetre(journal) == [], "aucune fenêtre si zenity introuvable"
+    assert [p.args for p in _procs_any2md(journal)] == [
+        ["any2md", "--", str(tmp_path / nom)] for nom in noms
+    ], "conversion identique à avant"
+    assert all(p.returncode == 0 for p in _procs_any2md(journal))
+
+
+def test_fenetre_absente_si_zenity_hors_path(extension, tmp_path, monkeypatch) -> None:
+    """Lot 3c : zenity absent du PATH (which → None) → aucune fenêtre, aucune
+    notification, conversion normale."""
+    noms = ["a.txt", "b.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _sans_zenity(monkeypatch, extension)
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert _procs_fenetre(journal) == []
+    assert _notifs_zenity(journal) == []
+    assert len(_procs_any2md(journal)) == 2
+
+
+def test_erreur_pilotage_zenity_en_cours_de_route(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c : une erreur de pilotage zenity en cours de route (pipe cassé :
+    BrokenPipeError à l'écriture d'un label) ne doit JAMAIS faire échouer la
+    conversion — le lot continue SANS fenêtre, sans exception de thread."""
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+
+    def zenity_poll(proc):
+        # Après la 1re ligne pilotée, la fenêtre « casse » : la prochaine
+        # écriture dans son stdin lèvera BrokenPipeError. Retour implicite
+        # None : fenêtre vivante (pas d'Annuler).
+        if proc.stdin.lignes:
+            proc.stdin.lever_apres_lignes = 0
+
+    journal = _fake_subprocess(monkeypatch, extension, _ok, zenity_poll=zenity_poll)
+    _avec_zenity(monkeypatch, extension)
+
+    erreurs_thread = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: erreurs_thread.append(args)
+    )
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert erreurs_thread == [], "aucune exception ne doit sortir du thread"
+    procs = _procs_any2md(journal)
+    assert len(procs) == 3, "le lot continue malgré la fenêtre cassée"
+    assert all(p.returncode == 0 for p in procs)
+    fenetre = _procs_fenetre(journal)[0]
+    assert fenetre.stdin.lignes == ["# Conversion de « a.txt » (1/3)"]
+    assert _notifs_zenity(journal) == [], "aucun échec : pas de notification"
+
+
+# ---------------------------------------------------------------------------
+# Lot 3c — Bouton Annuler (mocks)
+# ---------------------------------------------------------------------------
+
+
+def test_annuler_en_cours_tue_any2md_et_arrete_le_lot(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c : clic « Annuler » simulé (poll() → 1) PENDANT la conversion →
+    le processus any2md en cours est TUÉ, les fichiers suivants ne sont PAS
+    convertis, et une notification « Conversion annulée » est émise."""
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+
+    def run_impl(args, kwargs):
+        if args[0] == "any2md":
+            # any2md qui pend : chaque sonde communicate() expire.
+            raise subprocess.TimeoutExpired(args, 0.1)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    def zenity_poll(proc):
+        # Clic « Annuler » dès que le 1er label a été piloté.
+        return 1 if proc.stdin.lignes else None
+
+    journal = _fake_subprocess(
+        monkeypatch, extension, run_impl, zenity_poll=zenity_poll
+    )
+    _avec_zenity(monkeypatch, extension)
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    procs = _procs_any2md(journal)
+    assert len(procs) == 1, "lot arrêté : seul le 1er fichier a été lancé"
+    assert procs[0].killed, "any2md en cours doit être TUÉ sur Annuler"
+    assert procs[0].args == ["any2md", "--", str(tmp_path / "a.txt")]
+    fenetre = _procs_fenetre(journal)[0]
+    assert fenetre.stdin.lignes == ["# Conversion de « a.txt » (1/3)"]
+    assert fenetre.stdin.closed, "fenêtre fermée proprement après annulation"
+    notifs = _notifs_zenity(journal)
+    assert len(notifs) == 1, "UNE notification d'annulation attendue"
+    texte = " ".join(notifs[0]).lower()
+    assert "annul" in texte
+
+
+def test_annuler_des_le_debut_aucun_fichier_converti(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c : clic « Annuler » avant même le 1er fichier (poll() → 1
+    immédiat) → aucun any2md lancé, notification « annulée »."""
+    noms = ["a.txt", "b.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok, zenity_poll=lambda proc: 1)
+    _avec_zenity(monkeypatch, extension)
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert _procs_any2md(journal) == [], "aucun fichier converti"
+    notifs = _notifs_zenity(journal)
+    assert len(notifs) == 1
+    assert "annul" in " ".join(notifs[0]).lower()
+
+
+# ---------------------------------------------------------------------------
+# Lot 3c — Verrou anti-concurrence (double-clic)
+# ---------------------------------------------------------------------------
+
+
+def test_verrou_anti_concurrence_double_activation(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Lot 3c (corrige le mineur « double-clic » du Lot 3b) : une 2e
+    activation PENDANT une conversion est REFUSÉE (un seul lot lancé) ; le
+    verrou est relâché en fin de lot → une 3e activation après coup
+    fonctionne."""
+    noms = ["a.txt", "b.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+
+    premier_lance = threading.Event()
+    liberer = threading.Event()
+
+    def run_impl(args, kwargs):
+        if args[0] == "any2md":
+            premier_lance.set()
+            liberer.wait(timeout=5)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    journal = _fake_subprocess(monkeypatch, extension, run_impl)
+    _sans_zenity(monkeypatch, extension)
+
+    item1 = _items(extension, infos)[0]
+    item2 = _items(extension, infos)[0]
+
+    thread1 = item1.activate()
+    assert thread1 is not None
+    assert premier_lance.wait(timeout=5), "le 1er lot doit être en cours"
+
+    thread2 = item2.activate()  # double-clic pendant la conversion
+    assert thread2 is None, "seconde activation refusée pendant le lot"
+
+    liberer.set()
+    thread1.join(timeout=5)
+    assert not thread1.is_alive()
+    assert len(_procs_any2md(journal)) == 2, "UN SEUL lot (2 fichiers) lancé"
+
+    # Verrou relâché : une activation après la fin fonctionne.
+    thread3 = item1.activate()
+    assert thread3 is not None, "le verrou doit être relâché après le lot"
+    thread3.join(timeout=5)
+    assert not thread3.is_alive()
+    assert len(_procs_any2md(journal)) == 4
+
+
+def test_notification_deja_en_cours_si_zenity_disponible(
+    extension, monkeypatch
+) -> None:
+    """Lot 3c : activation refusée (verrou) + zenity disponible → notification
+    « Conversion déjà en cours… » (émise hors du handler, dans un thread)."""
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    extension._notifier_deja_en_cours()
+
+    # La notification est émise dans un thread daemon : on attend son appel.
+    for _ in range(200):
+        if _notifs_zenity(journal):
+            break
+        time.sleep(0.01)
+    notifs = _notifs_zenity(journal)
+    assert len(notifs) == 1
+    texte = " ".join(notifs[0]).lower()
+    assert "déjà en cours" in texte
+
+
+# ---------------------------------------------------------------------------
+# Lot 3c — Bout en bout avec un STUB zenity RÉEL (jamais le vrai zenity)
+# ---------------------------------------------------------------------------
+
+
+def _script_stub_zenity() -> str:
+    """STUB zenity (script bash) pour les tests bout en bout — JAMAIS le vrai
+    binaire zenity. Journalise argv + lignes lues sur stdin dans
+    $ZENITY_STUB_LOG. ZENITY_STUB_CANCEL=1 simule un clic « Annuler »
+    (exit 1) dès la 1re ligne lue, comme le vrai zenity --progress."""
+    return (
+        "#!/bin/bash\n"
+        'log="$ZENITY_STUB_LOG"\n'
+        'echo "ARGV: $*" >> "$log"\n'
+        'if [ "${1:-}" = "--progress" ]; then\n'
+        '    if [ "${ZENITY_STUB_CANCEL:-0}" = "1" ]; then\n'
+        "        if IFS= read -r ligne; then\n"
+        '            echo "STDIN: $ligne" >> "$log"\n'
+        "        fi\n"
+        "        exit 1\n"
+        "    fi\n"
+        "    while IFS= read -r ligne; do\n"
+        '        echo "STDIN: $ligne" >> "$log"\n'
+        "    done\n"
+        '    echo "FIN-STDIN" >> "$log"\n'
+        "fi\n"
+        "exit 0\n"
+    )
+
+
+def test_bout_en_bout_fenetre_progression_stub_reel(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """BOUT EN BOUT avec un STUB zenity réel (script bash) + stub any2md :
+    vérifie le pilotage RÉEL des pipes — argv --progress --pulsate, lignes
+    « # Conversion de « nom » (i/n) » dans l'ordre, stdin fermé en fin de lot
+    (le stub journalise FIN-STDIN à l'EOF). AUCUN vrai zenity lancé."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    log_any2md = tmp_path / "any2md.log"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": '#!/bin/bash\necho "$2" >> "$ANY2MD_STUB_LOG"\nexit 0\n',
+            "zenity": _script_stub_zenity(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+    monkeypatch.setenv("ANY2MD_STUB_LOG", str(log_any2md))
+
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item, timeout=15)
+
+    texte = log_zenity.read_text(encoding="utf-8")
+    assert "ARGV: --progress --pulsate" in texte
+    lignes = [
+        ligne[len("STDIN: ") :]
+        for ligne in texte.splitlines()
+        if ligne.startswith("STDIN: ")
+    ]
+    assert lignes == [
+        "# Conversion de « a.txt » (1/3)",
+        "# Conversion de « b.txt » (2/3)",
+        "# Conversion de « c.txt » (3/3)",
+    ]
+    assert "FIN-STDIN" in texte, "stdin fermé en fin de lot (EOF côté stub)"
+    assert texte.count("ARGV:") == 1, "succès total : pas de notification"
+    assert log_any2md.read_text(encoding="utf-8").splitlines() == [
+        str(tmp_path / nom) for nom in noms
+    ]
+
+
+def test_bout_en_bout_annuler_stub_reel(extension, tmp_path, monkeypatch) -> None:
+    """BOUT EN BOUT Annuler : le stub zenity simule un clic « Annuler »
+    (exit 1 après la 1re ligne lue) ; any2md (sleep 5) doit être TUÉ
+    rapidement, le lot arrêté (pas de 2e fichier), et la notification
+    « Conversion annulée » émise. AUCUN vrai zenity, aucun orphelin."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    fin_any2md = tmp_path / "any2md-termine"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": ("#!/bin/bash\nsleep 5\n" '/usr/bin/touch "$ANY2MD_STUB_FIN"\n'),
+            "zenity": _script_stub_zenity(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+    monkeypatch.setenv("ANY2MD_STUB_FIN", str(fin_any2md))
+    monkeypatch.setenv("ZENITY_STUB_CANCEL", "1")
+
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    item = _items(extension, infos)[0]
+
+    debut = time.monotonic()
+    _activer_et_attendre(item, timeout=15)
+    duree = time.monotonic() - debut
+
+    assert (
+        duree < 4.0
+    ), f"any2md (sleep 5) aurait dû être tué rapidement ({duree:.2f} s)"
+    assert not fin_any2md.exists(), "any2md tué : il ne termine pas son sleep"
+    texte = log_zenity.read_text(encoding="utf-8")
+    assert "STDIN: # Conversion de « a.txt » (1/3)" in texte
+    assert "(2/3)" not in texte, "lot arrêté : pas de 2e fichier"
+    assert "annul" in texte.lower(), "notification « Conversion annulée »"
+
+
+# ---------------------------------------------------------------------------
+# Revue Lot 3c — scénarios de reproduction S5 / S7 / S8 / S12 / S13 / S14
+# (tests d'abord : rouge contre le code sans correctifs, puis vert)
+# ---------------------------------------------------------------------------
+
+
+def _attendre_disparition(pids, timeout=3.0):
+    """Retourne les pids ENCORE présents dans /proc après ``timeout`` s
+    (vivants OU zombies). Liste vide = tous disparus (tués ET réapés)."""
+    debut = time.monotonic()
+    while True:
+        restants = [p for p in pids if Path(f"/proc/{p}").exists()]
+        if not restants or time.monotonic() - debut >= timeout:
+            return restants
+        time.sleep(0.05)
+
+
+def _lire_pid(pidfile) -> int:
+    return int(Path(pidfile).read_text(encoding="utf-8").strip())
+
+
+def test_s5_annulation_tue_tout_le_groupe_de_processus(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S5 (revue, MAJEUR) : any2md long avec un petit-enfant (sleep en
+    arrière-plan qui hérite des pipes). Annulation → TOUT le groupe doit
+    mourir (start_new_session + killpg), aucun survivant ni zombie.
+    Vérifie les pids dans /proc. STUBS uniquement, jamais le vrai zenity."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    pidfile_any2md = tmp_path / "pid-any2md"
+    pidfile_enfant = tmp_path / "pid-enfant"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": (
+                "#!/bin/bash\n"
+                'echo $$ > "$ANY2MD_PIDFILE"\n'
+                "sleep 30 &\n"
+                'echo $! > "$ANY2MD_ENFANT_PIDFILE"\n'
+                "wait\n"
+            ),
+            "zenity": _script_stub_zenity(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+    monkeypatch.setenv("ZENITY_STUB_CANCEL", "1")
+    monkeypatch.setenv("ANY2MD_PIDFILE", str(pidfile_any2md))
+    monkeypatch.setenv("ANY2MD_ENFANT_PIDFILE", str(pidfile_enfant))
+
+    fichier = tmp_path / "gros.txt"
+    fichier.write_text("x\n", encoding="utf-8")
+    item = _items(extension, [FakeFileInfo(str(fichier))])[0]
+
+    debut = time.monotonic()
+    _activer_et_attendre(item, timeout=15)
+    duree = time.monotonic() - debut
+    assert duree < 5.0, f"annulation trop lente : {duree:.2f} s"
+
+    pids = [_lire_pid(pidfile_any2md), _lire_pid(pidfile_enfant)]
+    restants = _attendre_disparition(pids, timeout=3.0)
+    assert restants == [], (
+        f"processus survivants ou zombies après Annuler : {restants} — "
+        "killpg doit tuer TOUT le groupe, pas seulement le fils direct"
+    )
+
+
+def test_s7_exception_inattendue_filet_notification_verrou(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S7 (revue, mineur) : erreur INATTENDUE dans le thread (Popen levant
+    RuntimeError, hors des exceptions métier attrapées) → filet de sécurité :
+    notification générique « Erreur inattendue… », verrou relâché, aucune
+    exception ne sort du thread (échec silencieux interdit)."""
+    noms = ["a.txt", "b.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    def popen_qui_leve(args, **kwargs):
+        raise RuntimeError("boom inattendu (simulé)")
+
+    extension.subprocess.Popen = popen_qui_leve
+
+    erreurs_thread = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: erreurs_thread.append(args)
+    )
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert erreurs_thread == [], "aucune exception ne doit sortir du thread"
+    for _ in range(200):
+        if _notifs_zenity(journal):
+            break
+        time.sleep(0.01)
+    notifs = _notifs_zenity(journal)
+    assert len(notifs) == 1, "UNE notification générique attendue"
+    assert "inattendue" in " ".join(notifs[0]).lower()
+    assert extension._VERROU_CONVERSION.acquire(blocking=False), "verrou relâché"
+    extension._VERROU_CONVERSION.release()
+    # Suivi zombie : le filet ne doit laisser aucune trace de processus.
+    assert getattr(extension, "_PROCESSUS_EN_COURS", None) is None
+
+
+def test_s8_start_qui_leve_verrou_relache_activation_ulterieure(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S8 (revue, MAJEUR) : Thread.start() lève → l'exception ne doit PAS
+    propagager dans Nautilus, le verrou doit être relâché (sinon toutes les
+    conversions suivantes seraient refusées), notification d'erreur
+    contrôlée, et une activation ultérieure fonctionne."""
+    noms = ["a.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    original_start = threading.Thread.start
+    appels = {"n": 0}
+
+    def start_qui_leve_une_fois(self):
+        appels["n"] += 1
+        if appels["n"] == 1:
+            raise RuntimeError("boom start (simulé)")
+        return original_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start_qui_leve_une_fois)
+
+    item = _items(extension, infos)[0]
+
+    erreur_propagee = None
+    try:
+        thread1 = item.activate()
+    except Exception as exc:  # noqa: BLE001 — c'est précisément ce qu'on traque
+        erreur_propagee = exc
+        thread1 = None
+    assert (
+        erreur_propagee is None
+    ), f"aucune exception ne doit propagager dans Nautilus : {erreur_propagee!r}"
+    assert thread1 is None, "activation en échec : pas de thread retourné"
+
+    # Notification d'erreur contrôlée (émise dans un thread daemon).
+    for _ in range(200):
+        if _notifs_zenity(journal):
+            break
+        time.sleep(0.01)
+    notifs = _notifs_zenity(journal)
+    assert len(notifs) == 1, "UNE notification d'erreur attendue"
+    assert "inattendue" in " ".join(notifs[0]).lower()
+
+    # Verrou relâché : acquisition directe possible…
+    assert extension._VERROU_CONVERSION.acquire(blocking=False)
+    extension._VERROU_CONVERSION.release()
+    # …et une activation ultérieure fonctionne (start réussit cette fois).
+    thread2 = item.activate()
+    assert thread2 is not None, "le verrou doit être relâché après l'échec"
+    thread2.join(timeout=5)
+    assert not thread2.is_alive()
+    assert len(_procs_any2md(journal)) == 1
+
+
+def test_s12_label_zenity_sanitise_les_newlines(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S12 (revue, mineur) : un nom de fichier contenant des newlines ne doit
+    pas injecter de lignes nues dans le flux stdin de zenity --progress (une
+    ligne nue NUMÉRIQUE serait lue comme un POURCENTAGE). Le label doit être
+    une SEULE ligne, newlines/retours chariot remplacés par des espaces."""
+    nom_piege = "ligne1\n50\nligne2.txt"
+    infos = _infos_fichiers(tmp_path, [nom_piege])
+    journal = _fake_subprocess(monkeypatch, extension, _ok)
+    _avec_zenity(monkeypatch, extension)
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    fenetre = _procs_fenetre(journal)[0]
+    assert fenetre.stdin.lignes == [
+        "# Conversion de « ligne1 50 ligne2.txt » (1/1)"
+    ], "UNE seule ligne « # … », aucune ligne nue injectée"
+
+
+def test_s12_bout_en_bout_label_sanitise_stub_reel(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S12 bout en bout : stub zenity réel journalisant les lignes lues sur
+    stdin — UNE seule ligne « # … » avec espaces, aucune ligne nue « 50 »."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": "#!/bin/bash\nexit 0\n",
+            "zenity": _script_stub_zenity(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+
+    nom_piege = "ligne1\n50\nligne2.txt"
+    infos = _infos_fichiers(tmp_path, [nom_piege])
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item, timeout=15)
+
+    texte = log_zenity.read_text(encoding="utf-8")
+    lignes_stdin = [l for l in texte.splitlines() if l.startswith("STDIN: ")]
+    assert lignes_stdin == ["STDIN: # Conversion de « ligne1 50 ligne2.txt » (1/1)"]
+    assert "STDIN: 50" not in texte, "aucune ligne nue numérique injectée"
+
+
+def test_s13_fermer_reape_zenity_qui_ignore_eof(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S13 (revue, MAJEUR) : zenity qui IGNORE l'EOF (ne lit pas, ne se
+    termine pas). fermer() doit le tuer PUIS le réaper (wait borné après
+    kill) — sans le second wait(), le zenity tué resterait en état Z
+    (zombie enfant du processus Nautilus). Vérifie /proc : le pid doit avoir
+    DISPARU. STUBS uniquement."""
+    monkeypatch.chdir(tmp_path)
+    pidfile = tmp_path / "pid-zenity"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": "#!/bin/bash\nexit 0\n",
+            "zenity": (
+                "#!/bin/bash\n"
+                'echo $$ > "$ZENITY_STUB_PIDFILE"\n'
+                "# ignore stdin et l'EOF : ne lit jamais, ne se termine pas\n"
+                "sleep 30\n"
+            ),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_PIDFILE", str(pidfile))
+    # Fermeture bornée courte pour garder le test rapide (constante
+    # surchargeable, comme TIMEOUT_CONVERSION_SECONDES). raising=False :
+    # en phase « rouge » (constante absente) le code utilise son défaut.
+    monkeypatch.setattr(
+        extension, "TIMEOUT_FERMETURE_ZENITY_SECONDES", 0.5, raising=False
+    )
+
+    fichier = tmp_path / "note.txt"
+    fichier.write_text("x\n", encoding="utf-8")
+    item = _items(extension, [FakeFileInfo(str(fichier))])[0]
+
+    debut = time.monotonic()
+    _activer_et_attendre(item, timeout=20)
+    duree = time.monotonic() - debut
+    assert duree < 15, f"fermeture non bornée : {duree:.2f} s"
+
+    pid = _lire_pid(pidfile)
+    restants = _attendre_disparition([pid], timeout=3.0)
+    assert restants == [], (
+        f"zenity pid {pid} toujours dans /proc (zombie ou vivant) : "
+        "kill() sans wait() derrière laisse un zombie"
+    )
+
+
+def _script_stub_zenity_ne_lit_pas() -> str:
+    """STUB zenity (python) pour S14 : réduit le tampon de son pipe stdin au
+    minimum (4096 octets, avec réessais tant que des données sont présentes)
+    puis ne lit JAMAIS stdin. Surveille l'EOF (POLLHUP) SANS lire : journalise
+    EOF-PRECOCE si l'extension ferme stdin en cours de lot (abandon du
+    pilotage), PAS-EOF sinon. Journalise son pid et ses argv."""
+    return (
+        "#!/usr/bin/python3\n"
+        "import fcntl, os, select, sys, time\n"
+        "log = os.environ['ZENITY_STUB_LOG']\n"
+        "with open(os.environ['ZENITY_STUB_PIDFILE'], 'w') as f:\n"
+        "    f.write(str(os.getpid()))\n"
+        "with open(log, 'a') as f:\n"
+        "    f.write('ARGV: ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "if '--progress' in sys.argv:\n"
+        "    reduit = False\n"
+        "    for _ in range(40):\n"
+        "        try:\n"
+        "            fcntl.fcntl(0, fcntl.F_SETPIPE_SZ, 4096)\n"
+        "            reduit = True\n"
+        "            break\n"
+        "        except OSError:\n"
+        "            time.sleep(0.05)\n"
+        "    with open(log, 'a') as f:\n"
+        "        f.write('PIPE-REDUIT\\n' if reduit else 'PIPE-REDUCTION-ECHOUEE\\n')\n"
+        "    poller = select.poll()\n"
+        "    poller.register(0, select.POLLIN | select.POLLHUP)\n"
+        "    debut = time.monotonic()\n"
+        "    eof = False\n"
+        "    while time.monotonic() - debut < 25:\n"
+        "        for fd, ev in poller.poll(200):\n"
+        "            if ev & select.POLLHUP:\n"
+        "                eof = True\n"
+        "        if eof:\n"
+        "            break\n"
+        "        time.sleep(0.05)\n"
+        "    with open(log, 'a') as f:\n"
+        "        f.write('EOF-PRECOCE\\n' if eof else 'PAS-EOF\\n')\n"
+        "sys.exit(0)\n"
+    )
+
+
+def test_s14_stdin_non_bloquant_zenity_qui_ne_lit_pas(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S14 (revue, MAJEUR) : zenity qui ne lit JAMAIS son stdin, pipe réduit
+    à 4096 octets. Sans stdin non bloquant, l'écriture du label PEND le
+    thread de conversion (jusqu'à la mort de zenity). Avec le correctif :
+    BlockingIOError → abandon du pilotage (stdin fermé), lot borné,
+    conversion COMPLÈTE, verrou relâché, zenity réapté. STUBS uniquement."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    log_any2md = tmp_path / "any2md.log"
+    pidfile = tmp_path / "pid-zenity"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": (
+                "#!/bin/bash\n"
+                'echo "$2" >> "$ANY2MD_STUB_LOG"\n'
+                "sleep 0.08\n"
+                "exit 0\n"
+            ),
+            "zenity": _script_stub_zenity_ne_lit_pas(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+    monkeypatch.setenv("ZENITY_STUB_PIDFILE", str(pidfile))
+    monkeypatch.setenv("ANY2MD_STUB_LOG", str(log_any2md))
+    monkeypatch.setattr(
+        extension, "TIMEOUT_FERMETURE_ZENITY_SECONDES", 0.5, raising=False
+    )
+
+    # 30 fichiers aux noms longs : ~220 octets de label chacun, ~6,6 Ko au
+    # total > pipe de 4096 octets → saturation garantie si le stub a réduit.
+    noms = [f"f{i:02d}-{'x' * 180}.txt" for i in range(30)]
+    infos = _infos_fichiers(tmp_path, noms)
+    item = _items(extension, infos)[0]
+
+    debut = time.monotonic()
+    thread = item.activate()
+    assert thread is not None
+    thread.join(timeout=30)
+    duree = time.monotonic() - debut
+    assert not thread.is_alive(), "le thread de conversion est resté pendu"
+    assert duree < 10.0, (
+        f"lot non borné ({duree:.2f} s) : écriture stdin bloquante ? "
+        "(zenity ne lit pas, pipe plein)"
+    )
+
+    texte = log_zenity.read_text(encoding="utf-8")
+    assert "PIPE-REDUIT" in texte, "le stub n'a pas réduit le pipe (test invalide)"
+    assert "EOF-PRECOCE" in texte, (
+        "l'extension n'a pas abandonné le pilotage : elle aurait dû fermer "
+        "stdin dès le BlockingIOError (stdin non bloquant)"
+    )
+    convertis = log_any2md.read_text(encoding="utf-8").splitlines()
+    assert convertis == [str(tmp_path / nom) for nom in noms], "conversion complète"
+    assert extension._VERROU_CONVERSION.acquire(blocking=False)
+    extension._VERROU_CONVERSION.release()
+    pid = _lire_pid(pidfile)
+    assert _attendre_disparition([pid], timeout=3.0) == [], "zenity réapté"
+
+
+def test_s14_mock_blockingioerror_abandon_definitif(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """S14 (mock, déterministe) : BlockingIOError à l'écriture du label →
+    abandon DÉFINITIF du pilotage (plus aucune tentative d'écriture pour les
+    fichiers suivants), conversion complète, aucune exception de thread."""
+    noms = ["a.txt", "b.txt", "c.txt"]
+    infos = _infos_fichiers(tmp_path, noms)
+
+    def zenity_poll(proc):
+        # Après la 1re ligne, le stdin « sature » : la prochaine écriture
+        # lèvera BlockingIOError (stdin non bloquant, zenity ne lit pas).
+        if proc.stdin.lignes:
+            proc.stdin.lever_exception = BlockingIOError(11, "EAGAIN (simulé)")
+
+    journal = _fake_subprocess(monkeypatch, extension, _ok, zenity_poll=zenity_poll)
+    _avec_zenity(monkeypatch, extension)
+    erreurs = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: erreurs.append(args))
+
+    item = _items(extension, infos)[0]
+    _activer_et_attendre(item)
+
+    assert erreurs == []
+    procs = _procs_any2md(journal)
+    assert len(procs) == 3 and all(p.returncode == 0 for p in procs)
+    fenetre = _procs_fenetre(journal)[0]
+    assert fenetre.stdin.tentatives == 2, (
+        "abandon définitif : 2 tentatives (1re OK, 2e BlockingIOError), "
+        "aucune pour le 3e fichier"
+    )
+    assert fenetre.stdin.lignes == ["# Conversion de « a.txt » (1/3)"]
+
+
+def test_filet_exception_en_cours_tue_et_reape_any2md(
+    extension, tmp_path, monkeypatch
+) -> None:
+    """Suivi zombie (arbitrage agent principal) : any2md DÉJÀ lancé (stub qui
+    dort, avec un petit-enfant sleep en arrière-plan), puis une exception
+    INATTENDUE survient en plein communicate (time.monotonic patché pour
+    lever RuntimeError à la 2e sonde) → après le filet : processus mort ET
+    réapté (vérif /proc — un zombie y serait encore listé — petit-enfant
+    compris via killpg), verrou relâché, notification émise, trace effacée.
+    STUBS uniquement, jamais le vrai zenity."""
+    monkeypatch.chdir(tmp_path)
+    log_zenity = tmp_path / "zenity.log"
+    pidfile_any2md = tmp_path / "pid-any2md"
+    pidfile_enfant = tmp_path / "pid-enfant"
+    _installer_stub_bin(
+        tmp_path,
+        monkeypatch,
+        {
+            "any2md": (
+                "#!/bin/bash\n"
+                'echo $$ > "$ANY2MD_PIDFILE"\n'
+                "sleep 30 &\n"
+                'echo $! > "$ANY2MD_ENFANT_PIDFILE"\n'
+                "wait\n"
+            ),
+            "zenity": _script_stub_zenity(),
+        },
+    )
+    monkeypatch.setenv("ZENITY_STUB_LOG", str(log_zenity))
+    monkeypatch.setenv("ANY2MD_PIDFILE", str(pidfile_any2md))
+    monkeypatch.setenv("ANY2MD_ENFANT_PIDFILE", str(pidfile_enfant))
+
+    # Exception inattendue EN PLEIN communicate : time.monotonic lève au 3e
+    # appel (1er = « debut », 2e = 1re sonde de surveillance, 3e = 2e sonde →
+    # boom pendant que any2md dort et que communicate vient d'expirer).
+    vrai_monotonic = time.monotonic
+    appels = {"n": 0}
+
+    def monotonic_qui_leve():
+        appels["n"] += 1
+        if appels["n"] >= 3:
+            raise RuntimeError("boom inattendu en plein communicate (simulé)")
+        return vrai_monotonic()
+
+    monkeypatch.setattr(
+        extension, "time", types.SimpleNamespace(monotonic=monotonic_qui_leve)
+    )
+
+    erreurs_thread = []
+    monkeypatch.setattr(
+        threading, "excepthook", lambda args: erreurs_thread.append(args)
+    )
+
+    fichier = tmp_path / "gros.txt"
+    fichier.write_text("x\n", encoding="utf-8")
+    item = _items(extension, [FakeFileInfo(str(fichier))])[0]
+
+    debut = time.monotonic()
+    _activer_et_attendre(item, timeout=15)
+    duree = time.monotonic() - debut
+    assert duree < 10.0, f"filet non borné : {duree:.2f} s"
+    assert erreurs_thread == [], "le filet avale l'exception : rien ne sort du thread"
+
+    # Notification générique émise (dans un thread daemon : on attend son
+    # appel en relisant le journal du stub).
+    texte = ""
+    for _ in range(200):
+        texte = log_zenity.read_text(encoding="utf-8")
+        if "inattendue" in texte.lower():
+            break
+        time.sleep(0.01)
+    assert "inattendue" in texte.lower(), "notification « Erreur inattendue »"
+
+    # Processus any2md (et son petit-enfant) mort ET réapté : absents de
+    # /proc (un zombie y serait encore listé en état Z).
+    pids = [_lire_pid(pidfile_any2md), _lire_pid(pidfile_enfant)]
+    restants = _attendre_disparition(pids, timeout=3.0)
+    assert restants == [], (
+        f"processus non tués/réapés par le filet : {restants} "
+        "(vivants ou zombies dans /proc)"
+    )
+    # Verrou relâché + trace de suivi effacée.
+    assert extension._VERROU_CONVERSION.acquire(blocking=False)
+    extension._VERROU_CONVERSION.release()
+    assert getattr(extension, "_PROCESSUS_EN_COURS", None) is None
