@@ -114,7 +114,8 @@ class TestPdfConversion:
 
 
 class TestUnknownFormat:
-    """Critère 2.3 : format inconnu -> placeholder avec nom + format."""
+    """Format inconnu -> placeholder écrit + code 3 (EXIT_UNAVAILABLE),
+    message clair sur stderr, JAMAIS de faux « Conversion réussie »."""
 
     def test_unknown_placeholder(
         self,
@@ -124,10 +125,14 @@ class TestUnknownFormat:
     ) -> None:
         source = tmp_path / "mystere.xyz"
         source.write_text("contenu quelconque", encoding="utf-8")
-        code, out, _ = run_cli(capsys, monkeypatch, [str(source)])
-        assert code == 0
+        code, out, err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 3
         assert "Format détecté : unknown" in out
-        assert "(via fallback)" in out
+        assert "Conversion réussie" not in out
+        assert "Conversion non disponible pour ce format (unknown)" in err
+        assert "aucun convertisseur" in err
+        assert f"Fichier placeholder créé : {tmp_path / 'mystere.md'}" in err
+        # Le fichier placeholder est bien créé, avec son contenu.
         content = (tmp_path / "mystere.md").read_text(encoding="utf-8")
         assert "# mystere.xyz" in content
         assert "unknown" in content
@@ -191,7 +196,11 @@ class TestFallbackConversionsViaCli:
 
 
 class TestMarkItDownFailure:
-    """Critère 2.7 : MarkItDown en échec -> bascule sur le fallback, code 0."""
+    """MarkItDown en échec -> bascule sur le fallback.
+
+    Vraie conversion maison (csv) : code 0. Placeholder (docx) : code 3,
+    pas 1 — l'échec markitdown ne doit pas masquer le cas « non disponible ».
+    """
 
     def test_fallback_after_markitdown_failure(
         self,
@@ -216,14 +225,15 @@ class TestMarkItDownFailure:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Docx + MarkItDown en panne -> placeholder maison, code 0."""
+        """Docx + MarkItDown en panne -> placeholder maison, code 3 (pas 1)."""
         monkeypatch.setattr(
             markitdown_conv, "_load_markitdown", lambda: _FailingMarkItDown
         )
         source = _copy("sample.docx", tmp_path)
-        code, out, _ = run_cli(capsys, monkeypatch, [str(source)])
-        assert code == 0
-        assert "(via fallback)" in out
+        code, out, err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 3
+        assert "Conversion réussie" not in out
+        assert "Conversion non disponible pour ce format (docx)" in err
         content = (tmp_path / "sample.md").read_text(encoding="utf-8")
         assert "# sample.docx" in content
         assert "(docx)" in content
@@ -231,7 +241,8 @@ class TestMarkItDownFailure:
 
 class TestMarkItDownNotImportable:
     """Critère 2.8 : markitdown non importable (mock) -> can_handle False,
-    la chaîne fonctionne sans lui."""
+    la chaîne fonctionne sans lui. Sur un docx, le fallback ne sait pas
+    convertir : placeholder écrit + code 3, pas de faux succès."""
 
     def test_chain_works_without_markitdown(
         self,
@@ -245,10 +256,12 @@ class TestMarkItDownNotImportable:
             assert converter.can_handle(fmt) is False
 
         source = _copy("sample.docx", tmp_path)
-        code, out, _ = run_cli(capsys, monkeypatch, [str(source)])
-        assert code == 0
-        assert "(via fallback)" in out
-        assert (tmp_path / "sample.md").exists()
+        code, out, err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 3
+        assert "Conversion réussie" not in out
+        assert "Conversion non disponible pour ce format (docx)" in err
+        content = (tmp_path / "sample.md").read_text(encoding="utf-8")
+        assert "# sample.docx" in content
 
 
 class TestExistingOutput:

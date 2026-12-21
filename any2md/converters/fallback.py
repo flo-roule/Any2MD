@@ -3,7 +3,8 @@
 Dernier recours de la chaîne de responsabilité : can_handle() retourne True
 pour TOUT format. Conversions maison pour TXT/MD (copie), CSV (table
 Markdown), JSON (arborescence à puces) et HTML simple (via html.parser) ;
-placeholder explicite pour tous les autres formats.
+placeholder explicite pour tous les autres formats — écrit puis signalé par
+une ConversionError(placeholder=True) pour éviter tout faux succès en CLI.
 
 Ces conversions ne sont atteintes que si MarkItDown n'a pas géré le fichier
 avant (ou a échoué), sauf TXT/MARKDOWN que MarkItDownConverter ne gère pas.
@@ -374,7 +375,14 @@ class FallbackConverter(BaseConverter):
         return True
 
     def convert(self, input_path: Path, output_path: Path) -> str:
-        """Dispatche selon le format détecté et écrit le résultat en UTF-8."""
+        """Dispatche selon le format détecté et écrit le résultat en UTF-8.
+
+        Formats non convertissables : le placeholder est ÉCRIT dans
+        output_path PUIS une ConversionError(placeholder=True) est levée —
+        le fichier existe mais aucune conversion n'a eu lieu. La CLI en
+        déduit le code 3 (conversion non disponible) au lieu d'un faux
+        « Conversion réussie ».
+        """
         file_format = detect_format(input_path)
         try:
             if file_format in (FileFormat.TEXT, FileFormat.MARKDOWN):
@@ -386,7 +394,15 @@ class FallbackConverter(BaseConverter):
             elif file_format is FileFormat.HTML:
                 content = _html_to_markdown(input_path)
             else:
-                content = _placeholder(input_path, file_format)
+                output_path.write_text(
+                    _placeholder(input_path, file_format), encoding="utf-8"
+                )
+                raise ConversionError(
+                    input_path,
+                    self.name,
+                    f"conversion non disponible pour ce format ({file_format.value})",
+                    placeholder=True,
+                )
             output_path.write_text(content, encoding="utf-8")
         except ConversionError:
             raise

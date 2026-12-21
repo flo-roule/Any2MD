@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from any2md.cli import main
+from any2md.cli import EXIT_UNAVAILABLE, main
 
 
 def run_cli(
@@ -62,7 +62,16 @@ class TestVersion:
 
 
 class TestDetectedFormat:
-    """Critères 1.2 et 1.3 : détection sur fichier existant, code 0."""
+    """Critères 1.2 et 1.3 : détection sur fichier existant.
+
+    Un .docx vide n'est convertible ni par markitdown ni par le fallback :
+    la chaîne aboutit à un placeholder -> code 3 (EXIT_UNAVAILABLE), plus
+    de faux « Conversion réussie ».
+    """
+
+    def test_exit_unavailable_is_3(self) -> None:
+        """Contrat : le code « conversion non disponible » vaut 3."""
+        assert EXIT_UNAVAILABLE == 3
 
     def test_docx_detected(
         self,
@@ -73,9 +82,10 @@ class TestDetectedFormat:
         f = tmp_path / "fichier.docx"
         f.touch()
         code, out, err = run_cli(capsys, monkeypatch, [str(f)])
-        assert code == 0
+        assert code == EXIT_UNAVAILABLE
         assert "Format détecté : docx" in out
-        assert err == ""
+        assert "Conversion réussie" not in out
+        assert "Conversion non disponible pour ce format (docx)" in err
 
     def test_unknown_extension_detected(
         self,
@@ -85,9 +95,10 @@ class TestDetectedFormat:
     ) -> None:
         f = tmp_path / "fichier.xyz"
         f.touch()
-        code, out, _ = run_cli(capsys, monkeypatch, [str(f)])
-        assert code == 0
+        code, out, err = run_cli(capsys, monkeypatch, [str(f)])
+        assert code == EXIT_UNAVAILABLE
         assert "Format détecté : unknown" in out
+        assert "Conversion non disponible pour ce format (unknown)" in err
 
     def test_conversion_succeeds_message(
         self,
@@ -113,13 +124,16 @@ class TestDetectedFormat:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
+        # .docx vide -> placeholder (code 3) : prouve que -o/-f sont bien
+        # parsés (pas un code 2 argparse) et que la sortie demandée est utilisée.
         f = tmp_path / "fichier.docx"
         f.touch()
-        code, out, _ = run_cli(
-            capsys, monkeypatch, [str(f), "-o", str(tmp_path / "out.md"), "-f"]
-        )
-        assert code == 0
+        target = tmp_path / "out.md"
+        code, out, err = run_cli(capsys, monkeypatch, [str(f), "-o", str(target), "-f"])
+        assert code == EXIT_UNAVAILABLE
         assert "Format détecté : docx" in out
+        assert f"Fichier placeholder créé : {target}" in err
+        assert target.exists()
 
     def test_output_option_writes_to_requested_path(
         self,
@@ -165,9 +179,9 @@ class TestDetectedFormat:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Sans -o/-f, aucun avertissement ne doit être émis."""
-        f = tmp_path / "fichier.docx"
-        f.touch()
+        """Sans -o/-f, aucun avertissement ne doit être émis (conversion .txt)."""
+        f = tmp_path / "fichier.txt"
+        f.write_text("Bonjour", encoding="utf-8")
         code, _, err = run_cli(capsys, monkeypatch, [str(f)])
         assert code == 0
         assert err == ""
@@ -178,13 +192,16 @@ class TestDetectedFormat:
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Chemin avec espaces + extension majuscule -> détection correcte."""
+        """Chemin avec espaces + extension majuscule -> détection correcte.
+
+        .DOCX vide -> placeholder : code 3, pas de faux succès.
+        """
         f = tmp_path / "mon fichier important.DOCX"
         f.touch()
         code, out, err = run_cli(capsys, monkeypatch, [str(f)])
-        assert code == 0
+        assert code == EXIT_UNAVAILABLE
         assert "Format détecté : docx" in out
-        assert err == ""
+        assert "Conversion non disponible pour ce format (docx)" in err
 
 
 class TestInvalidArguments:

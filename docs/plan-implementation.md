@@ -259,6 +259,19 @@ nautilus -q
 
 ---
 
+## Lot UX — Fin du faux « Conversion réussie » (branche fix/faux-succes-placeholder)
+
+**Objectif** : quand le fallback produit un **placeholder**, ne plus afficher « Conversion réussie » (code 0) mais un message « Conversion non disponible » + **nouveau code retour 3** (décision utilisateur validée). Placeholder conservé (informatif). Extension Nautilus non touchée (PR #2 ouverte) : elle notifiera l'échec avec le message stderr.
+
+- [x] `ConversionError` gagne `placeholder: bool = False` ; fallback lève après écriture du placeholder
+- [x] CLI : code `EXIT_UNAVAILABLE = 3` + message stderr dédié, plus de faux succès
+- [x] Tests réécrits (listés dans le commit) + nouveaux tests du code 3
+- [x] Docs alignées ; **effet de bord contrat** : scripts voyant désormais 3 au lieu de 0 pour un placeholder
+
+> Revue à froid : **APPROUVÉ du premier coup**. Logique de chaîne vérifiée y compris cas tordus (placeholder ne masque jamais une vraie conversion) ; preuve empirique que les tests réécrits corrigaient un vrai faux-succès (ancienne suite : 11 échecs tous dans le chemin placeholder) sans masquer de régression. 262 tests verts. Remarque mineure acceptée : le détail de l'erreur markitdown n'apparaît plus dans le message code 3. L'extension Nautilus remontera « Conversion non disponible » sans modification (code != 0).
+
+---
+
 ## Lot 4 — Windows
 
 **Objectif** : Porter Any2MD sur Windows avec menu contextuel via Registry.
