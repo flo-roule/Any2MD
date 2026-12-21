@@ -1,0 +1,14 @@
+{
+  "projet": "Any2MD",
+  "version": "0.1.0",
+  "stable": true,
+  "licence": null,
+  "auteurs": [
+    { "nom": "Alice", "role": "dev" },
+    { "nom": "Bob", "role": "design" }
+  ],
+  "metadata": {
+    "tags": ["cli", "markdown", "conversion"],
+    "downloads": 42
+  }
+}

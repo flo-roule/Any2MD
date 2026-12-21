@@ -89,17 +89,23 @@ class TestDetectedFormat:
         assert code == 0
         assert "Format détecté : unknown" in out
 
-    def test_not_implemented_message(
+    def test_conversion_succeeds_message(
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        f = tmp_path / "fichier.docx"
-        f.touch()
+        """Lot 2 : la conversion est implémentée -> message de succès + fichier créé.
+
+        Remplace l'ancien test_not_implemented_message (obsolète depuis le Lot 2).
+        """
+        f = tmp_path / "fichier.txt"
+        f.write_text("Bonjour Any2MD", encoding="utf-8")
         code, out, _ = run_cli(capsys, monkeypatch, [str(f)])
         assert code == 0
-        assert "Conversion non encore implémentée (Lot 2)." in out
+        assert "Conversion non encore implémentée" not in out
+        assert "Conversion réussie" in out
+        assert (tmp_path / "fichier.md").read_text(encoding="utf-8") == "Bonjour Any2MD"
 
     def test_output_and_force_options_accepted(
         self,
@@ -115,32 +121,43 @@ class TestDetectedFormat:
         assert code == 0
         assert "Format détecté : docx" in out
 
-    def test_ignored_options_warn_on_stderr(
+    def test_output_option_writes_to_requested_path(
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """-o/-f fournis -> avertissement sur stderr (options ignorées au Lot 1)."""
-        f = tmp_path / "fichier.docx"
-        f.touch()
-        code, _, err = run_cli(
-            capsys, monkeypatch, [str(f), "-o", str(tmp_path / "out.md")]
-        )
-        assert code == 0
-        assert "Note : options -o/-f ignorées (conversion implémentée au Lot 2)." in err
+        """Lot 2 : -o est fonctionnel (plus d'avertissement « options ignorées »).
 
-    def test_ignored_options_warn_with_force_only(
+        Remplace l'ancien test_ignored_options_warn_on_stderr (obsolète).
+        """
+        f = tmp_path / "fichier.txt"
+        f.write_text("Bonjour", encoding="utf-8")
+        target = tmp_path / "out.md"
+        code, out, err = run_cli(capsys, monkeypatch, [str(f), "-o", str(target)])
+        assert code == 0
+        assert "ignorées" not in err
+        assert f"Conversion réussie : {target}" in out
+        assert target.read_text(encoding="utf-8") == "Bonjour"
+
+    def test_force_option_overwrites_existing_output(
         self,
         tmp_path: Path,
         capsys: pytest.CaptureFixture[str],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        f = tmp_path / "fichier.docx"
-        f.touch()
+        """Lot 2 : -f est fonctionnel et écrase la sortie existante.
+
+        Remplace l'ancien test_ignored_options_warn_with_force_only (obsolète).
+        """
+        f = tmp_path / "fichier.txt"
+        f.write_text("nouveau contenu", encoding="utf-8")
+        output = tmp_path / "fichier.md"
+        output.write_text("ancien contenu", encoding="utf-8")
         code, _, err = run_cli(capsys, monkeypatch, [str(f), "-f"])
         assert code == 0
-        assert "Note : options -o/-f ignorées (conversion implémentée au Lot 2)." in err
+        assert "ignorées" not in err
+        assert output.read_text(encoding="utf-8") == "nouveau contenu"
 
     def test_no_warning_without_options(
         self,

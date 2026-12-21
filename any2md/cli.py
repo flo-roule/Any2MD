@@ -1,24 +1,58 @@
 """Point d'entrée CLI d'Any2MD.
 
 Lot 1 — fondations : parsing des arguments (argparse), appel du détecteur
-de format, gestion des codes de retour. La conversion elle-même arrive au
-Lot 2.
+de format, gestion des codes de retour.
+Lot 2 — conversion effective : chaîne de responsabilité des convertisseurs
+(MarkItDown puis fallback maison), options -o/-f fonctionnelles, refus
+d'écraser une sortie existante sans -f.
 
 Codes de retour :
-    0 — succès (détection effectuée)
+    0 — succès (conversion effectuée)
+    1 — erreur de conversion ou de choix du fichier de sortie
+    2 — arguments invalides (argparse)
     5 — fichier d'entrée introuvable
 """
 
 import argparse
 import sys
 from collections.abc import Sequence
+from os.path import normcase
 from pathlib import Path
 
 from any2md import __version__
+from any2md.converters import get_converters
+from any2md.converters.base import ConversionError
 from any2md.detector import detect_format
 
 EXIT_OK = 0
+EXIT_ERROR = 1
 EXIT_FILE_NOT_FOUND = 5
+
+
+def _paths_identical(input_path: Path, output_path: Path) -> bool:
+    """Détermine si la sortie désigne le même fichier que la source.
+
+    Couvre trois cas :
+    - même chemin (comparaison de resolve()) ;
+    - chemins ne différant que par la casse sur un FS insensible à la
+      casse (normcase, Windows/macOS) ;
+    - hardlinks : chemins différents mais même couple (st_dev, st_ino).
+    """
+    resolved_input = input_path.resolve()
+    resolved_output = output_path.resolve()
+    if resolved_input == resolved_output:
+        return True
+    if normcase(str(resolved_input)) == normcase(str(resolved_output)):
+        return True
+    try:
+        stat_input = input_path.stat()
+        stat_output = output_path.stat()
+    except OSError:
+        return False
+    return (stat_input.st_dev, stat_input.st_ino) == (
+        stat_output.st_dev,
+        stat_output.st_ino,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,18 +97,57 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Erreur : fichier introuvable : {args.file}", file=sys.stderr)
         return EXIT_FILE_NOT_FOUND
 
-    if args.output is not None or args.force:
-        print(
-            "Note : options -o/-f ignorées (conversion implémentée au Lot 2).",
-            file=sys.stderr,
-        )
-
     file_format = detect_format(input_path)
     print(f"Format détecté : {file_format.value}")
 
-    # Lot 2 implémentera la conversion proprement dite.
-    print("Conversion non encore implémentée (Lot 2).")
-    return EXIT_OK
+    output_path = (
+        Path(args.output) if args.output is not None else input_path.with_suffix(".md")
+    )
+
+    if _paths_identical(input_path, output_path):
+        print(
+            "Erreur : le fichier de sortie serait identique au fichier source."
+            " Utilisez -o pour choisir un autre nom.",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    if output_path.exists() and not args.force:
+        print(
+            f"Erreur : le fichier de sortie existe déjà : {output_path}"
+            " (utilisez -f pour forcer).",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+
+    # Chaîne de responsabilité : on essaie chaque convertisseur capable dans
+    # l'ordre jusqu'au premier succès.
+    last_error: ConversionError | None = None
+    for converter in get_converters(file_format):
+        try:
+            converter.convert(input_path, output_path)
+        except ConversionError as exc:
+            last_error = exc
+            continue
+        except Exception as exc:  # noqa: BLE001 — défense volontaire
+            # Défense en profondeur : une exception inattendue d'un
+            # convertisseur ne doit jamais produire de traceback brutal ;
+            # on l'encapsule et on passe au convertisseur suivant.
+            last_error = ConversionError(
+                input_path, converter.name, f"erreur inattendue : {exc}"
+            )
+            continue
+        print(f"Conversion réussie : {output_path} (via {converter.name})")
+        return EXIT_OK
+
+    detail = (
+        str(last_error) if last_error is not None else "aucun convertisseur capable"
+    )
+    print(
+        f"Erreur : échec de la conversion de {input_path} : {detail}",
+        file=sys.stderr,
+    )
+    return EXIT_ERROR
 
 
 if __name__ == "__main__":

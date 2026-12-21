@@ -9,7 +9,7 @@
 | Lot | Objectif | Priorité | Effort | Dépendances | Statut |
 |-----|----------|----------|--------|-------------|--------|
 | [1](#lot-1--fondations) | Structure + CLI basique | P0 | 2j | — | ✅ |
-| [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ⬜ |
+| [2](#lot-2--convertisseurs) | Moteurs de conversion | P0 | 3j | Lot 1 | ✅ |
 | [3](#lot-3--intégration-linux) | Menu contextuel Nautilus | P0 | 1j | Lot 2 | ⬜ |
 | [4](#lot-4--windows) | Support Windows | P1 | 2j | Lot 3 | ⬜ |
 | [5](#lot-5--macos) | Support macOS | P1 | 2j | Lot 4 | ⬜ |
@@ -90,18 +90,18 @@ python -m any2md test.unknown  # Doit détecter UNKNOWN
 
 ## Lot 2 — Convertisseurs
 
-**Objectif** : Implémenter les moteurs de conversion (MarkItDown, Fallback) et la factory.
+**Objectif** : Implémenter la conversion effective : MarkItDown (prioritaire, dépendance validée par l'utilisateur), conversions **maison en stdlib** de secours pour les formats simples (TXT/MD, CSV, JSON, HTML), placeholder explicite pour les formats non convertissables, et une factory en **chaîne de responsabilité** (essais successifs).
 
 ### Fichiers à créer/modifier
 
 ```
 any2md/
 ├── converters/
-│   ├── __init__.py         # Factory
-│   ├── base.py             # Classe abstraite
-│   ├── markitdown_conv.py  # Convertisseur MarkItDown
-│   └── fallback.py         # Convertisseur de secours
-├── cli.py                  # Modifier pour utiliser converters
+│   ├── __init__.py         # Factory : get_converters(format) -> liste ordonnée
+│   ├── base.py             # BaseConverter (ABC) + ConversionError
+│   ├── markitdown_conv.py  # Convertisseur MarkItDown (prioritaire)
+│   └── fallback.py         # Conversions maison stdlib + placeholder
+├── cli.py                  # Modifié : chaîne de conversion, -o/-f fonctionnels
 tests/
 ├── converters/
 │   ├── __init__.py
@@ -109,35 +109,41 @@ tests/
 │   ├── test_markitdown.py
 │   └── test_fallback.py
 ├── fixtures/
-│   ├── sample.txt
-│   ├── sample.md
-│   └── sample.docx
+│   ├── sample.txt, sample.md, sample.csv, sample.json, sample.html, sample.docx
 └── integration/
     └── test_conversion.py
 ```
 
 ### Tâches
 
-- [ ] Créer `BaseConverter` (ABC) avec `can_handle()` et `convert()`
-- [ ] Implémenter `FallbackConverter` (copie texte, placeholder sinon)
-- [ ] Implémenter `MarkItDownConverter`
-- [ ] Créer la factory `get_converter()` dans `__init__.py`
-- [ ] Modifier `cli.py` pour utiliser la factory
-- [ ] Écrire les tests unitaires (TDD)
-- [ ] Créer les fixtures de test
-- [ ] Tests d'intégration avec vrais fichiers
+- [x] Créer `BaseConverter` (ABC) : `can_handle()`, `convert()`, exception `ConversionError`
+- [x] Implémenter `MarkItDownConverter` (import paresseux : `can_handle` retourne False si markitdown non importable)
+- [x] Implémenter `FallbackConverter` avec conversions maison stdlib :
+  - TXT/MD → copie du contenu (Markdown valide tel quel)
+  - CSV → table Markdown (module `csv`, échappement des `|`)
+  - JSON → arborescence Markdown (clés en gras, puces, indentation)
+  - HTML simple → Markdown via `html.parser` (titres, paragraphes, listes, gras/italique, liens ; scripts/styles ignorés)
+  - autres formats → placeholder explicite (nom, format, raison)
+- [x] Factory `get_converters(format)` : liste ordonnée des convertisseurs capables (MarkItDown d'abord, Fallback en dernier, toujours capable)
+- [x] Modifier `cli.py` : essaie les convertisseurs dans l'ordre jusqu'au succès ; `-o` et `-f` fonctionnels (fin de l'avertissement « options ignorées ») ; **refus d'écraser** la sortie existante sans `-f` (message + code 1) — comportement validé par l'utilisateur
+- [x] Remplacer les tests du Lot 1 devenus obsolètes (« Conversion non encore implémentée », avertissement -o/-f) par des tests du nouveau comportement — **validation utilisateur obtenue** ; tous les autres tests du Lot 1 inchangés
+- [x] Tests unitaires (TDD) + fixtures + tests d'intégration
 
 ### Critères d'acceptation
 
 | ID | Critère | Test de validation |
 |----|---------|-------------------|
-| 2.1 | Conversion .txt → .md (copie) | `any2md sample.txt` crée `sample.md` identique |
-| 2.2 | Conversion .docx → .md | `any2md sample.docx` crée `sample.md` avec contenu |
-| 2.3 | Format inconnu → placeholder | `any2md sample.xyz` crée `sample.md` avec note |
-| 2.4 | Factory retourne bon convertisseur | `get_converter(DOCX)` → MarkItDownConverter |
-| 2.5 | Factory fallback si aucun ne gère | `get_converter(UNKNOWN)` → FallbackConverter |
-| 2.6 | Erreur si MarkItDown échoue | Mock MarkItDown en échec → Fallback utilisé |
-| 2.7 | Tests unitaires passent | `pytest tests/converters/ -v` → 100% pass |
+| 2.1 | Conversion .txt → .md | contenu identique à la source |
+| 2.2 | Conversion .docx → .md via MarkItDown | fichier .md créé avec contenu non vide |
+| 2.3 | Format inconnu → placeholder | .md créé avec note explicite (nom + format) |
+| 2.4 | .csv → table Markdown | en-têtes et lignes présents, `|` échappés |
+| 2.5 | .json → arborescence Markdown | clés et valeurs présentes, structure à puces |
+| 2.6 | .html simple → Markdown | titres (#), paragraphes, listes convertis |
+| 2.7 | MarkItDown en échec (mock) | bascule sur le fallback maison, code 0 |
+| 2.8 | markitdown non importable (mock) | `can_handle` False, la chaîne fonctionne sans lui |
+| 2.9 | Sortie existante sans -f | refus : message + code 1, fichier intact ; avec -f : écrasé |
+| 2.10 | -o personnalisé | fichier écrit au chemin demandé |
+| 2.11 | Tests unitaires | `pytest tests/ -v` → 100 % pass, couverture converters/ > 85 % |
 
 ### Commandes de validation
 
@@ -159,10 +165,12 @@ python -m any2md tests/fixtures/sample.docx
 
 ### Definition of Done
 
-- [ ] Tous les critères d'acceptation validés
-- [ ] Tests > 85% couverture sur converters/
-- [ ] Gestion d'erreurs avec exceptions personnalisées
-- [ ] Commit : `feat: ajouter convertisseurs MarkItDown et Fallback`
+- [x] Tous les critères d'acceptation validés
+- [x] Tests > 85% couverture sur converters/ (98–100 % constaté, 196 tests)
+- [x] Gestion d'erreurs avec exceptions personnalisées
+- [x] Commit : `feat: ajouter convertisseurs MarkItDown et conversions maison`
+
+> Revue à froid effectuée (refus initial puis corrections) : lien HTML non fermé (perte de contenu), formatage dans les liens, `<a>` sans href, `<script>` non fermé, markitdown corrompu (import autre qu'ImportError), destruction de source via hardlink — tous corrigés avec tests de non-régression. Choix tranchés avec l'utilisateur : tests Lot 1 obsolètes remplacés (3 tests), refus d'écraser sans `-f`, pas de sanitisation HTML dans les cellules (usage local), limites « HTML simple » documentées. `markitdown>=0.1,<0.2` déclaré dans pyproject.toml.
 
 ---
 
