@@ -1,0 +1,4 @@
+# Dépendances runtime d'Any2MD.
+#
+# Lot 1 : aucune dépendance externe (stdlib uniquement : argparse, pathlib, enum, sys).
+# Les dépendances des convertisseurs (MarkItDown, etc.) seront ajoutées au Lot 2.

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "any2md"
+version = "0.1.0"
+description = "Convertisseur universel de fichiers vers Markdown, multi-plateforme."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Any2MD Contributors" }]
+keywords = ["markdown", "conversion", "cli"]
+classifiers = [
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Text Processing :: Markup :: Markdown",
+]
+dependencies = ["markitdown[all]>=0.1,<0.2"]
+
+[project.scripts]
+any2md = "any2md.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["any2md*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
