@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.pdf_utils import ecrire_pdf
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SRC = PROJECT_ROOT / "install"
 VENV_BIN = PROJECT_ROOT / ".venv" / "bin"
@@ -759,3 +761,36 @@ def test_installation_complete_reelle(fake_project: tuple[Path, Path]) -> None:
     assert (work / "mon fichier.md").read_text(encoding="utf-8") == (
         "Conversion complète\n"
     )
+
+    # Verrou packaging (fix MissingDependencyException) : dans l'installation
+    # RÉELLE, les formats Office/PDF doivent passer par markitdown et non
+    # basculer silencieusement sur le fallback (placeholder). Exige les extras.
+    formats = root.parent / "verif-formats"
+    formats.mkdir()
+    docx = formats / "sample.docx"
+    shutil.copyfile(PROJECT_ROOT / "tests" / "fixtures" / "sample.docx", docx)
+    # Nom de base distinct du DOCX : les deux produiraient sinon le même
+    # « sample.md » et le refus d'écrasement (comportement sain) ferait
+    # échouer le test pour une mauvaise raison.
+    pdf = ecrire_pdf(formats / "document.pdf")
+    for source, attendu in (
+        (docx, "Bonjour Any2MD"),
+        (pdf, "Bonjour PDF Any2MD"),
+    ):
+        resultat = subprocess.run(
+            [str(bin_dir / "any2md"), str(source)],
+            check=False,
+            env=_env(home, [bin_dir, *SYSTEM_BINS]),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+        assert resultat.returncode == 0, resultat.stderr
+        assert "(via markitdown)" in resultat.stdout, (
+            f"{source.name} : conversion markitdown attendue dans "
+            f"l'installation réelle (extras manquants ?). Sortie : "
+            f"{resultat.stdout} {resultat.stderr}"
+        )
+        contenu = source.with_suffix(".md").read_text(encoding="utf-8")
+        assert attendu in contenu, f"{source.name} : contenu inattendu : {contenu!r}"

@@ -17,6 +17,7 @@ from any2md.converters.base import ConversionError
 from any2md.converters.fallback import FallbackConverter
 from any2md.converters.markitdown_conv import MarkItDownConverter
 from any2md.detector import FileFormat
+from tests.pdf_utils import ecrire_pdf
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
 
@@ -85,6 +86,31 @@ class TestDocxConversion:
         content = output.read_text(encoding="utf-8")
         assert content.strip() != ""
         assert "Bonjour Any2MD" in content
+
+
+class TestPdfConversion:
+    """Conversion PDF via markitdown (verrou packaging : extra [pdf]/[all]).
+
+    Sans les extras markitdown, le PDF bascule silencieusement sur le
+    fallback (placeholder) : ce test le détecte en exigeant « via markitdown ».
+    """
+
+    def test_pdf_to_md_via_markitdown(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        pytest.importorskip("markitdown", exc_type=ImportError)
+        pytest.importorskip("pdfminer", exc_type=ImportError)
+        source = ecrire_pdf(tmp_path / "sample.pdf")
+        code, out, err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 0
+        assert err == ""
+        assert "Format détecté : pdf" in out
+        assert "(via markitdown)" in out
+        content = (tmp_path / "sample.md").read_text(encoding="utf-8")
+        assert "Bonjour PDF Any2MD" in content
 
 
 class TestUnknownFormat:
