@@ -6,6 +6,8 @@ diagrammes  syntaxe Mermaid, avec mermaid-cli (« mmdc » du PATH, ou variable M
 generer     lance les commandes de génération de .documentation.toml
 impact      code modifié depuis une référence sans que sa documentation le soit
 
+Avec --sarif FICHIER, écrit aussi le résultat pour une CI : « error » pour un défaut, « note » pour un point à vérifier.
+
 Réglages facultatifs, .documentation.toml à la racine (motifs fnmatch, « * » traverse les dossiers) :
 
     ignorer = ["docs/realise/*"]
@@ -17,6 +19,7 @@ Réglages facultatifs, .documentation.toml à la racine (motifs fnmatch, « * »
     docs = ["docs/architecture/donnees.md"]
 """
 import argparse
+import json
 import os
 import posixpath
 import re
@@ -45,6 +48,7 @@ ACCESSIBLES = re.compile(r"^(graph|flowchart|sequenceDiagram|stateDiagram|classD
 # Nommé par numéro (0001-sujet.md) ou par date (2026-12-24-sujet.md, sans numéro à contrôler).
 ADR = re.compile(r"(?:^|/)adr/(?:\d{4}-\d{2}-\d{2}|(\d{4}))-[^/]+\.md$")
 DELAI = 600
+LIEU = re.compile(r"^([^\s:,«][^:,«]*?\.\w+)(?::(\d+))?[ ,]")
 
 
 class Refus(Exception):
@@ -325,25 +329,48 @@ def impact(depot, args):
             plus = f" et {len(code) - 3} autres" if len(code) > 3 else ""
             alertes.append(f"{', '.join(code[:3])}{plus} : modifié sans {' ni '.join(e['docs'])}")
     if alertes and not args.strict:
-        print("\n".join(f"À vérifier : {a}" for a in alertes))
+        args.notes = alertes
         return [], ""
     return alertes, "Aucune documentation oubliée d'après les règles d'impact."
+
+
+def ecrire_sarif(chemin, commande, problemes, notes):
+    resultats = []
+    for niveau, textes in (("error", problemes), ("note", notes)):
+        for texte in textes:
+            x = {"ruleId": commande, "level": niveau, "message": {"text": texte}}
+            if m := LIEU.match(texte):
+                lieu = {"artifactLocation": {"uri": m[1]}}
+                if m[2]:
+                    lieu["region"] = {"startLine": int(m[2])}
+                x["locations"] = [{"physicalLocation": lieu}]
+            resultats.append(x)
+    rapport = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+               "runs": [{"tool": {"driver": {"name": "documenter"}}, "results": resultats}]}
+    Path(chemin).parent.mkdir(parents=True, exist_ok=True)
+    Path(chemin).write_text(json.dumps(rapport, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sous = p.add_subparsers(dest="commande", required=True)
+    commun = argparse.ArgumentParser(add_help=False)
+    commun.add_argument("--sarif", metavar="FICHIER", help="écrire aussi le résultat au format SARIF")
     for f in (controler, diagrammes, generer):
-        sous.add_parser(f.__name__).set_defaults(action=f)
-    s = sous.add_parser("impact")
+        sous.add_parser(f.__name__, parents=[commun]).set_defaults(action=f)
+    s = sous.add_parser("impact", parents=[commun])
     s.add_argument("--base", required=True, help="référence git de comparaison, par exemple origin/main")
     s.add_argument("--strict", action="store_true", help="échouer au lieu d'avertir")
     s.set_defaults(action=impact)
-    args = p.parse_args()
+    args = p.parse_args(namespace=argparse.Namespace(notes=[]))
     try:
         problemes, bilan = args.action(Depot(), args)
     except Refus as e:
         problemes, bilan = [str(e)], ""
+    if args.sarif:
+        ecrire_sarif(args.sarif, args.commande, problemes, args.notes)
+    if args.notes:
+        print("\n".join(f"À vérifier : {x}" for x in args.notes))
     if problemes:
         print("\n".join(f"✖ {x}" for x in problemes), file=sys.stderr)
         return 1

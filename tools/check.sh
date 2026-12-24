@@ -9,15 +9,14 @@ echo "== Tests"
 
 echo "== Documentation"
 "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Python 3.11+ requis pour tools/documenter.py"; exit 1; }
-"$PYTHON" tools/documenter.py controler || exit 1
+if git rev-parse -q --verify origin/main >/dev/null; then
+  "$PYTHON" tools/documenter.py impact --base origin/main --sarif documentation-impact.sarif || exit 1
+fi
+"$PYTHON" tools/documenter.py controler --sarif documentation-controle.sarif || exit 1
 
 if command -v "${MMDC:-mmdc}" >/dev/null 2>&1; then
   echo "== Diagrammes"
-  "$PYTHON" tools/documenter.py diagrammes || exit 1
+  "$PYTHON" tools/documenter.py diagrammes --sarif documentation-diagrammes.sarif || exit 1
 else
   echo "-- ignoré : Diagrammes (mermaid-cli absent)"
-fi
-
-if git rev-parse -q --verify origin/main >/dev/null; then
-  "$PYTHON" tools/documenter.py impact --base origin/main || exit 1
 fi
