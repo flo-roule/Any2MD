@@ -1,0 +1,14 @@
+# Plan de travail daté : non tenu à jour.
+ignorer = ["docs/plan-implementation.md"]
+
+[[genere]]
+fichiers = ["docs/reference/cli.md", "docs/reference/formats.md"]
+commande = "\"${PYTHON:-python3}\" tools/generer_reference.py"
+
+[[impact]]
+code = ["any2md/*", "install/nautilus-python/*"]
+docs = ["docs/architecture/*", "docs/reference/*", "docs/utilisateur.md"]
+
+[[impact]]
+code = ["install/install.sh"]
+docs = ["docs/utilisateur.md", "README.md"]

@@ -21,9 +21,8 @@ Any2MD est un outil gratuit qui ajoute une option **"Convertir en MD"** dans le 
 
 - 📄 Documents Word, PDF, PowerPoint, Excel
 - 🌐 Pages web HTML
-- 📝 Fichiers techniques (LaTeX, reStructuredText...)
-- 📊 Données (CSV, JSON, XML)
-- 🖼️ Images (métadonnées)
+- 📊 Données (CSV, JSON)
+- 🖼️ Images (métadonnées, si `exiftool` est installé)
 
 ...en fichiers **Markdown** (.md) faciles à lire, modifier et partager.
 
@@ -43,11 +42,10 @@ Any2MD est un outil gratuit qui ajoute une option **"Convertir en MD"** dans le 
 
 ### Prérequis
 
-| Système | Version minimale | Requis |
-|---------|-----------------|--------|
-| **Linux** | Ubuntu 20.04+, Fedora 35+, Arch | Python 3.10+ |
-| **Windows** | Windows 10/11 | Python 3.10+ |
-| **macOS** | macOS 12+ (Monterey) | Python 3.10+ |
+| Système | Prise en charge |
+|---------|-----------------|
+| **Linux** | commande et menu contextuel (Nautilus 43+) ; Python 3.10+ |
+| **macOS, Windows** | pas encore : aucun installateur, voir le [plan](plan-implementation.md) |
 
 ### Installation automatique
 
@@ -57,7 +55,7 @@ Ouvrez un terminal et exécutez :
 
 ```bash
 # Cloner le dépôt
-git clone https://github.com/votre-username/Any2MD.git
+git clone https://github.com/flo-roule/Any2MD.git
 cd Any2MD
 
 # Lancer l'installateur
@@ -65,7 +63,7 @@ chmod +x install/install.sh
 ./install/install.sh
 ```
 
-L'installateur (Linux uniquement pour l'instant — **macOS sera pris en charge au Lot 5**) vérifie que Python 3.10+ est présent, puis installe tout dans votre répertoire personnel, sans `sudo` :
+L'installateur vérifie que Python 3.10+ est présent, puis installe tout dans votre répertoire personnel, sans `sudo` :
 
 | Élément | Emplacement |
 |---------|-------------|
@@ -87,28 +85,6 @@ L'installation est **idempotente** : vous pouvez relancer `./install/install.sh`
 > ⚠️ **Attention — comportement destructif assumé** : la réinstallation **remplace** le contenu de `~/.local/share/any2md` (package et venv) ainsi que l'extension Nautilus. Les modifications manuelles faites dans ces emplacements sont **perdues** (un avertissement est affiché à chaque réinstallation). Par ailleurs, si `~/.local/bin/any2md` existe déjà sans être le lien symbolique créé par Any2MD (par exemple un script personnel), l'installateur **refuse de l'écraser** et s'arrête avec une erreur : supprimez-le manuellement puis relancez.
 
 > 💡 Assurez-vous que `~/.local/bin` est dans votre `PATH` (c'est le cas par défaut sur Ubuntu récent). Sinon, ajoutez `export PATH="$HOME/.local/bin:$PATH"` à votre `~/.bashrc`.
-
-#### macOS
-
-macOS sera pris en charge au Lot 5. En attendant, vous pouvez utiliser Any2MD en ligne de commande (voir [Méthode 2](#méthode-2--ligne-de-commande)).
-
-#### Windows
-
-Ouvrez **PowerShell en administrateur** et exécutez :
-
-```powershell
-# Cloner le dépôt (ou télécharger le ZIP)
-git clone https://github.com/votre-username/Any2MD.git
-cd Any2MD
-
-# Autoriser l'exécution de scripts (si nécessaire)
-Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-
-# Lancer l'installateur
-.\install\install.ps1
-```
-
-> ⚠️ **Note** : L'installation Windows nécessite les droits administrateur pour modifier le registre.
 
 ### Installation manuelle
 
@@ -146,69 +122,6 @@ nautilus -q
 
 </details>
 
-<details>
-<summary><b>Windows — Installation manuelle</b></summary>
-
-```powershell
-# 1. Installer Python depuis python.org (cocher "Add to PATH")
-
-# 2. Ouvrir PowerShell en admin et créer l'environnement
-$installDir = "$env:ProgramFiles\Any2MD"
-New-Item -ItemType Directory -Path $installDir -Force
-Set-Location $installDir
-
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install markitdown[all] click rich
-
-# 3. Créer le script wrapper
-@"
-@echo off
-"$installDir\venv\Scripts\python.exe" -m any2md.cli %*
-"@ | Out-File -FilePath "$installDir\any2md.bat" -Encoding ASCII
-
-# 4. Ajouter au menu contextuel (Registry)
-$regPath = "HKCR:\*\shell\Any2MD"
-New-Item -Path $regPath -Force
-Set-ItemProperty -Path $regPath -Name "(Default)" -Value "Convertir en MD"
-New-Item -Path "$regPath\command" -Force
-Set-ItemProperty -Path "$regPath\command" -Name "(Default)" -Value "`"$installDir\any2md.bat`" `"%1`""
-```
-
-</details>
-
-<details>
-<summary><b>macOS — Installation manuelle</b></summary>
-
-```bash
-# 1. Installer Python et les dépendances
-brew install python@3.11 pandoc
-
-# 2. Créer l'environnement
-mkdir -p ~/.local/share/any2md
-cd ~/.local/share/any2md
-python3 -m venv venv
-source venv/bin/activate
-pip install markitdown[all] click rich
-
-# 3. Créer le lanceur
-cat > ~/.local/bin/any2md << 'EOF'
-#!/bin/bash
-source ~/.local/share/any2md/venv/bin/activate
-python -m any2md.cli "$@"
-EOF
-chmod +x ~/.local/bin/any2md
-
-# 4. Créer le Quick Action Automator
-# Ouvrir Automator → Nouveau → Quick Action
-# Configurer : "Workflow receives: files or folders in Finder"
-# Ajouter "Run Shell Script" avec :
-#   for f in "$@"; do ~/.local/bin/any2md "$f"; done
-# Enregistrer sous "Convertir en MD"
-```
-
-</details>
-
 ### Vérification de l'installation
 
 Ouvrez un terminal et tapez :
@@ -228,25 +141,10 @@ Any2MD 0.1.0
 
 ### Méthode 1 : Menu contextuel (recommandée)
 
-```mermaid
-flowchart LR
-    A[Explorateur de fichiers] --> B[Clic droit sur le fichier]
-    B --> C{Menu contextuel}
-    C -->|Linux| D[Convertir en MD]
-    C -->|Windows| E[Convertir en MD]
-    C -->|macOS| F[Quick Actions → Convertir en MD]
-    D --> G[Fichier .md créé !]
-    E --> G
-    F --> G
-```
-
 1. **Ouvrez** votre gestionnaire de fichiers
 2. **Naviguez** jusqu'au fichier à convertir
 3. **Clic droit** sur le fichier
-4. **Sélectionnez** :
-   - **Linux** : `Convertir en MD` (directement dans le menu contextuel, via l'extension Nautilus Python)
-   - **Windows** : `Convertir en MD`
-   - **macOS** : `Quick Actions` → `Convertir en MD`
+4. **Sélectionnez** `Convertir en MD`
 5. **Patientez** quelques secondes
 6. **Le fichier .md** apparaît dans le même dossier !
 
@@ -299,59 +197,21 @@ find . -name "*.docx" -exec any2md {} \;
 
 ## Formats supportés
 
-### Documents bureautiques
+La liste exacte vient du code : [formats reconnus](reference/formats.md).
 
-| Format | Extension | Qualité | Notes |
-|--------|-----------|---------|-------|
-| Word | `.docx` | ⭐⭐⭐⭐⭐ | Texte, titres, listes, tableaux préservés |
-| Word ancien | `.doc` | ⭐⭐⭐⭐ | Conversion via MarkItDown |
-| OpenDocument | `.odt` | ⭐⭐⭐⭐⭐ | Support complet |
-| PowerPoint | `.pptx` | ⭐⭐⭐⭐ | Chaque diapo → une section |
-| Excel | `.xlsx` | ⭐⭐⭐⭐ | Chaque feuille → un tableau |
-| PDF | `.pdf` | ⭐⭐⭐ | Texte extractible uniquement |
-| RTF | `.rtf` | ⭐⭐⭐⭐ | Via Pandoc |
+### Limites connues
 
-### Web et livres numériques
+| Format | Ce qui se passe |
+|--------|-----------------|
+| PDF scanné | seul le texte extractible est repris : passer d'abord un OCR |
+| `.doc`, `.odt` | pas de conversion : fichier d'attente et code 3 |
+| LaTeX, reStructuredText, AsciiDoc, Org | pas de conversion : fichier d'attente et code 3 |
+| `.rtf`, `.xml` | contenu recopié tel quel, sans mise en forme |
+| Images | métadonnées seulement, et si `exiftool` est installé |
+| `.wav`, `.mp3`, `.m4a` | transcription par un service en ligne, voir l'avertissement |
 
-| Format | Extension | Qualité | Notes |
-|--------|-----------|---------|-------|
-| HTML | `.html`, `.htm` | ⭐⭐⭐⭐⭐ | Structure complète préservée |
-| EPUB | `.epub` | ⭐⭐⭐⭐⭐ | Chapitres → sections |
-
-### Documents techniques
-
-| Format | Extension | Qualité | Notes |
-|--------|-----------|---------|-------|
-| LaTeX | `.tex` | ⭐⭐⭐⭐⭐ | Equations converties |
-| reStructuredText | `.rst` | ⭐⭐⭐⭐⭐ | Documentation Python |
-| AsciiDoc | `.adoc` | ⭐⭐⭐⭐⭐ | Documentation technique |
-| Org-mode | `.org` | ⭐⭐⭐⭐⭐ | Emacs |
-| Markdown | `.md` | ⭐⭐⭐⭐⭐ | Conversion entre saveurs |
-
-### Données
-
-| Format | Extension | Qualité | Notes |
-|--------|-----------|---------|-------|
-| CSV | `.csv` | ⭐⭐⭐⭐⭐ | Devient un tableau Markdown |
-| JSON | `.json` | ⭐⭐⭐⭐ | Structure arborescente |
-| XML | `.xml` | ⭐⭐⭐ | Selon la structure |
-
-### Médias
-
-| Format | Extension | Qualité | Notes |
-|--------|-----------|---------|-------|
-| Images | `.png`, `.jpg`, `.gif`... | ⭐⭐ | Métadonnées EXIF uniquement |
-| Audio | `.mp3`, `.wav`... | ⭐ | Transcription (config requise) |
-
-### Légende qualité
-
-| Étoiles | Signification |
-|---------|---------------|
-| ⭐⭐⭐⭐⭐ | Conversion parfaite, mise en forme préservée |
-| ⭐⭐⭐⭐ | Très bonne conversion, quelques ajustements possibles |
-| ⭐⭐⭐ | Conversion correcte, mise en forme simplifiée |
-| ⭐⭐ | Données partielles (métadonnées, texte brut) |
-| ⭐ | Nécessite configuration supplémentaire |
+> ⚠️ **Audio : le contenu sort de votre ordinateur.** Pour ces trois extensions, la bibliothèque MarkItDown envoie le son
+> au service de reconnaissance vocale de Google. Ne convertissez pas d'enregistrement confidentiel.
 
 ---
 
@@ -378,43 +238,14 @@ Si ça ne fonctionne toujours pas, essayez de vous déconnecter/reconnecter.
 
 </details>
 
-<details>
-<summary><b>Windows</b></summary>
-
-```powershell
-# Vérifier la clé de registre
-Get-Item "HKCR:\*\shell\Any2MD"
-
-# Recréer si nécessaire (en admin)
-$regPath = "HKCR:\*\shell\Any2MD"
-New-Item -Path $regPath -Force
-Set-ItemProperty -Path $regPath -Name "(Default)" -Value "Convertir en MD"
-New-Item -Path "$regPath\command" -Force
-Set-ItemProperty -Path "$regPath\command" -Name "(Default)" -Value "`"C:\Program Files\Any2MD\any2md.bat`" `"%1`""
-```
-
-Redémarrez l'Explorateur Windows (Gestionnaire de tâches → Explorateur Windows → Redémarrer).
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-1. Ouvrez **Préférences Système** → **Extensions** → **Finder**
-2. Vérifiez que **Convertir en MD** est coché
-3. Si absent, recréez le Quick Action dans Automator
-
-</details>
-
 ### La conversion échoue
 
-| Message d'erreur | Cause probable | Solution |
-|------------------|----------------|----------|
-| `Format non supporté` | Extension inconnue | Vérifiez le tableau des formats supportés |
-| `pandoc not found` | Pandoc non installé | `sudo apt install pandoc` (Linux) ou `brew install pandoc` (macOS) |
-| `Permission denied` | Droits insuffisants | Vérifiez les permissions du dossier |
-| `File not found` | Chemin incorrect | Utilisez des chemins absolus |
-| `MarkItDown error` | Fichier corrompu | Essayez d'ouvrir le fichier original d'abord |
+| Message | Cause probable | Solution |
+|---------|----------------|----------|
+| `fichier introuvable` | chemin faux, ou dossier | vérifier le chemin |
+| `le fichier de sortie existe déjà` | conversion déjà faite | `-f` pour remplacer, `-o` pour un autre nom |
+| `serait identique au fichier source` | la source est déjà un `.md` | `-o` pour un autre nom |
+| `échec de la conversion` | fichier abîmé ou protégé | l'ouvrir dans son application d'origine |
 
 ### « Conversion non disponible pour ce format (xxx) »
 
@@ -422,8 +253,7 @@ Aucun convertisseur n'a pu convertir le fichier : Any2MD crée quand même un
 fichier `.md` **placeholder** (qui explique la situation) et affiche ce
 message sur la sortie d'erreur. En ligne de commande, le **code de retour
 est 3** (et non 0) : ne le confondez pas avec une conversion réussie.
-Codes de retour : `0` succès, `1` erreur, `2` arguments invalides,
-`3` conversion non disponible (placeholder créé), `5` fichier introuvable.
+Tous les codes : [référence](reference/cli.md#codes-de-retour).
 
 ### Le fichier .md est vide ou incorrect
 
@@ -450,45 +280,17 @@ Depuis le dossier du projet :
 
 </details>
 
-<details>
-<summary><b>Windows</b></summary>
-
-```powershell
-# Supprimer le programme (en admin)
-Remove-Item -Recurse -Force "$env:ProgramFiles\Any2MD"
-
-# Supprimer le menu contextuel
-Remove-Item -Recurse -Force "HKCR:\*\shell\Any2MD"
-```
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-```bash
-# Supprimer le programme
-rm -rf ~/.local/share/any2md
-rm ~/.local/bin/any2md
-
-# Supprimer le Quick Action
-# Ouvrir Automator → Supprimer "Convertir en MD"
-# Ou : rm ~/Library/Services/Convertir\ en\ MD.workflow
-```
-
-</details>
-
 ---
 
 ## FAQ
 
 ### L'outil est-il gratuit ?
 
-Oui, Any2MD est open source et gratuit. Il utilise des bibliothèques elles-mêmes gratuites (MarkItDown de Microsoft, Pandoc).
+Oui, Any2MD est open source et gratuit. Il utilise des bibliothèques elles-mêmes gratuites (MarkItDown de Microsoft).
 
 ### Mes fichiers sont-ils envoyés sur Internet ?
 
-Non. Toute la conversion se fait **localement** sur votre ordinateur. Aucun fichier n'est uploadé.
+Non, sauf l'audio : voir les [limites connues](#limites-connues). Toutes les autres conversions se font sur votre ordinateur.
 
 ### Puis-je convertir plusieurs fichiers à la fois ?
 
@@ -499,15 +301,15 @@ Oui ! Sélectionnez plusieurs fichiers, puis clic droit → Convertir en MD. Cha
 Cela dépend du format source :
 - **DOCX, HTML, EPUB** : excellents résultats, titres, listes, tableaux préservés
 - **PDF** : texte préservé, mise en page simplifiée
-- **Images** : seuls les métadonnées sont extraites
+- **Images** : seules les métadonnées sont extraites, si `exiftool` est installé
 
 ### Puis-je utiliser Any2MD au travail ?
 
-Oui, sans restriction. C'est un outil local, aucun donnée ne quitte votre machine.
+Oui, en évitant les fichiers audio, envoyés à Google (voir les [limites connues](#limites-connues)).
 
 ### Comment contribuer ?
 
-Voir la [documentation technique](technique.md) section Contribution. Les pull requests sont bienvenues !
+Voir le [guide de contribution](../CONTRIBUTING.md). Les pull requests sont bienvenues !
 
 ### Où sont stockés les fichiers convertis ?
 
@@ -519,11 +321,6 @@ Exemple : `Documents/rapport.docx` → `Documents/rapport.md`
 
 ## Support
 
-- 📖 [Documentation technique](technique.md)
-- 🐛 [Signaler un bug](https://github.com/votre-username/Any2MD/issues)
-- 💡 [Demander une fonctionnalité](https://github.com/votre-username/Any2MD/issues)
-- 💬 [Discussions](https://github.com/votre-username/Any2MD/discussions)
-
----
-
-*Dernière mise à jour : 2026-02-16 — Version 0.1.0*
+- 📖 [Architecture](architecture/README.md)
+- 🐛 [Signaler un bug](https://github.com/flo-roule/Any2MD/issues)
+- 💡 [Demander une fonctionnalité](https://github.com/flo-roule/Any2MD/issues)
