@@ -344,6 +344,8 @@ def ecrire_sarif(chemin, commande, problemes, notes):
                 if m[2]:
                     lieu["region"] = {"startLine": int(m[2])}
                 x["locations"] = [{"physicalLocation": lieu}]
+                if texte.startswith(" : ", m.end() - 1):
+                    x["message"]["text"] = texte[m.end() + 2:]
             resultats.append(x)
     rapport = {"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
                "runs": [{"tool": {"driver": {"name": "documenter"}}, "results": resultats}]}
