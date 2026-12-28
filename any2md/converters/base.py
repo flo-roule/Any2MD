@@ -40,6 +40,14 @@ class ConversionError(Exception):
         )
 
 
+def aucun_texte(input_path: Path, contenu: str) -> bool:
+    """True si une source non vide n'a donné aucun texte : ce n'est pas une réussite.
+
+    Une source de 0 octet peut légitimement donner un résultat vide.
+    """
+    return not contenu.strip() and input_path.stat().st_size > 0
+
+
 class BaseConverter(ABC):
     """Contrat commun des convertisseurs de la chaîne de responsabilité."""
 

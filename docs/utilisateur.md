@@ -203,11 +203,11 @@ La liste exacte vient du code : [formats reconnus](reference/formats.md).
 
 | Format | Ce qui se passe |
 |--------|-----------------|
-| PDF scanné | seul le texte extractible est repris : passer d'abord un OCR |
+| PDF scanné | seul le texte extractible est repris ; sans texte, fichier d'attente et code 3 : passer d'abord un OCR |
 | `.doc`, `.odt` | pas de conversion : fichier d'attente et code 3 |
 | LaTeX, reStructuredText, AsciiDoc, Org | pas de conversion : fichier d'attente et code 3 |
 | `.rtf`, `.xml` | contenu recopié tel quel, sans mise en forme |
-| `.png`, `.jpg`, `.jpeg` | métadonnées seulement ; sans `exiftool`, le fichier produit est vide |
+| `.png`, `.jpg`, `.jpeg` | métadonnées seulement ; sans `exiftool`, fichier d'attente et code 3 |
 | `.gif`, `.bmp`, `.webp`, `.flac` | pas de conversion : fichier d'attente et code 3 |
 | `.txt` | lu en UTF-8 ; un autre encodage peut être refusé, avec le code 1 |
 | `.wav`, `.mp3`, `.m4a` | transcription par un service en ligne, voir l'avertissement |
