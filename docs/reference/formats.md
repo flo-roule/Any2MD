@@ -2,9 +2,13 @@
 
 # Formats reconnus
 
-MarkItDown est essayé d'abord, puis la conversion de secours. Sans aucune des deux, ou si elles échouent, Any2MD
-écrit un fichier d'attente et rend le code 3. « Confié à MarkItDown » dit ce que tente le code, pas la qualité du
-résultat : voir les [limites connues](../utilisateur.md#limites-connues).
+MarkItDown est essayé d'abord, puis la conversion de secours. Si aucune n'aboutit :
+
+- format sans conversion de secours : Any2MD écrit un fichier d'attente et rend le code 3 ;
+- format avec conversion de secours : rien n'est écrit, code 1.
+
+« Confié à MarkItDown » dit ce que tente le code, pas la qualité du résultat : voir les
+[limites connues](../utilisateur.md#limites-connues).
 
 | Format | Extensions | Confié à MarkItDown | Conversion de secours |
 |---|---|---|---|

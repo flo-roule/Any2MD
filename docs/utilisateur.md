@@ -22,7 +22,7 @@ Any2MD est un outil gratuit qui ajoute une option **"Convertir en MD"** dans le 
 - 📄 Documents Word, PDF, PowerPoint, Excel
 - 🌐 Pages web HTML
 - 📊 Données (CSV, JSON)
-- 🖼️ Images (métadonnées, si `exiftool` est installé)
+- 🖼️ Images PNG et JPEG (métadonnées, si `exiftool` est installé)
 
 ...en fichiers **Markdown** (.md) faciles à lire, modifier et partager.
 
@@ -207,7 +207,9 @@ La liste exacte vient du code : [formats reconnus](reference/formats.md).
 | `.doc`, `.odt` | pas de conversion : fichier d'attente et code 3 |
 | LaTeX, reStructuredText, AsciiDoc, Org | pas de conversion : fichier d'attente et code 3 |
 | `.rtf`, `.xml` | contenu recopié tel quel, sans mise en forme |
-| Images | métadonnées seulement, et si `exiftool` est installé |
+| `.png`, `.jpg`, `.jpeg` | métadonnées seulement ; sans `exiftool`, le fichier produit est vide |
+| `.gif`, `.bmp`, `.webp`, `.flac` | pas de conversion : fichier d'attente et code 3 |
+| `.txt` | lu en UTF-8 ; un autre encodage peut être refusé, avec le code 1 |
 | `.wav`, `.mp3`, `.m4a` | transcription par un service en ligne, voir l'avertissement |
 
 > ⚠️ **Audio : le contenu sort de votre ordinateur.** Pour ces trois extensions, la bibliothèque MarkItDown envoie le son
@@ -245,7 +247,7 @@ Si ça ne fonctionne toujours pas, essayez de vous déconnecter/reconnecter.
 | `fichier introuvable` | chemin faux, ou dossier | vérifier le chemin |
 | `le fichier de sortie existe déjà` | conversion déjà faite | `-f` pour remplacer, `-o` pour un autre nom |
 | `serait identique au fichier source` | la source est déjà un `.md` | `-o` pour un autre nom |
-| `échec de la conversion` | fichier abîmé ou protégé | l'ouvrir dans son application d'origine |
+| `échec de la conversion` | fichier abîmé, protégé, ou texte qui n'est pas en UTF-8 | l'ouvrir dans son application d'origine, ou l'enregistrer en UTF-8 |
 
 ### « Conversion non disponible pour ce format (xxx) »
 
@@ -301,7 +303,7 @@ Oui ! Sélectionnez plusieurs fichiers, puis clic droit → Convertir en MD. Cha
 Cela dépend du format source :
 - **DOCX, HTML, EPUB** : excellents résultats, titres, listes, tableaux préservés
 - **PDF** : texte préservé, mise en page simplifiée
-- **Images** : seules les métadonnées sont extraites, si `exiftool` est installé
+- **Images PNG et JPEG** : seules les métadonnées sont extraites, si `exiftool` est installé
 
 ### Puis-je utiliser Any2MD au travail ?
 

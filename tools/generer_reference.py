@@ -71,8 +71,10 @@ def ecrire(nom: str, texte: str) -> None:
 ecrire("cli.md", f"# Ligne de commande\n\n{options()}\n\n## Codes de retour\n\n{codes()}")
 ecrire(
     "formats.md",
-    "# Formats reconnus\n\nMarkItDown est essayé d'abord, puis la conversion de secours. Sans aucune des deux, "
-    "ou si elles échouent, Any2MD\nécrit un fichier d'attente et rend le code 3. « Confié à MarkItDown » dit ce "
-    "que tente le code, pas la qualité du\nrésultat : voir les [limites connues](../utilisateur.md#limites-connues)."
+    "# Formats reconnus\n\nMarkItDown est essayé d'abord, puis la conversion de secours. Si aucune n'aboutit :\n\n"
+    "- format sans conversion de secours : Any2MD écrit un fichier d'attente et rend le code 3 ;\n"
+    "- format avec conversion de secours : rien n'est écrit, code 1.\n\n"
+    "« Confié à MarkItDown » dit ce que tente le code, pas la qualité du résultat : voir les\n"
+    "[limites connues](../utilisateur.md#limites-connues)."
     f"\n\n{formats()}",
 )
