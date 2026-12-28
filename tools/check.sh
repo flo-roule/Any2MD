@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tous les contrôles du projet : ce que lance la CI (Testos), à lancer avant une PR.
+# Tous les contrôles du projet : ce que lance la CI (Baguette), à lancer avant une PR.
 set -u
 cd "$(dirname "$0")/.."
 export PYTHON="${PYTHON:-.venv/bin/python}"

@@ -3,7 +3,7 @@ ignorer = ["docs/plan-implementation.md"]
 
 [[genere]]
 fichiers = ["docs/reference/cli.md", "docs/reference/formats.md"]
-commande = "\"${PYTHON:-python3}\" tools/generer_reference.py"
+commande = "python3 tools/generer_reference.py"
 
 [[impact]]
 code = ["any2md/*", "install/nautilus-python/*"]
