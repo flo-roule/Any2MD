@@ -21,3 +21,6 @@ htmlcov/
 .vscode/
 *.swp
 .DS_Store
+
+# Résultats du contrôle de la documentation (tools/check.sh)
+/documentation-*.sarif

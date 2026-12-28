@@ -1,0 +1,4 @@
+# Contrôles lancés par Baguette, voir tools/check.sh
+commande_test: tools/check.sh
+marqueur_etape: "^== "
+marqueur_saut: "^-- ignoré : "
