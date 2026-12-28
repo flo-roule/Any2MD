@@ -462,3 +462,86 @@ class TestUnexpectedConverterError:
         assert "erreur inattendue fallback" in err
         assert "Traceback" not in err
         assert not (tmp_path / "sample.md").exists()
+
+
+class _MarkItDownSansTexte:
+    """Double de MarkItDown qui réussit sans produire de texte."""
+
+    text_content = " \n"
+
+    def convert(self, source: str) -> object:
+        return self
+
+
+class TestAucunTexteProduit:
+    """Une conversion sans texte n'est pas une réussite : fichier d'attente et
+    code 3. Seule une source vide (0 octet) peut donner un résultat vide."""
+
+    @pytest.mark.parametrize(
+        ("nom", "contenu"),
+        [("photo.png", b"\x89PNG factice"), ("page.html", b"<img src='a.png'>")],
+    )
+    def test_source_non_vide_code_3(
+        self,
+        nom: str,
+        contenu: bytes,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            markitdown_conv, "_load_markitdown", lambda: _MarkItDownSansTexte
+        )
+        source = tmp_path / nom
+        source.write_bytes(contenu)
+        code, out, err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 3
+        assert "Conversion réussie" not in out
+        assert "Conversion non disponible" in err
+        sortie = source.with_suffix(".md").read_text(encoding="utf-8")
+        assert f"# {nom}" in sortie
+
+    def test_pdf_sans_texte_code_3(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Avec le vrai MarkItDown : un PDF sans texte extractible (scan)."""
+        pytest.importorskip("markitdown", exc_type=ImportError)
+        source = ecrire_pdf(tmp_path / "scan.pdf", texte="")
+        code, out, _err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 3
+        assert "Conversion réussie" not in out
+        assert "# scan.pdf" in (tmp_path / "scan.md").read_text(encoding="utf-8")
+
+    def test_secours_essaye_avant_de_renoncer(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            markitdown_conv, "_load_markitdown", lambda: _MarkItDownSansTexte
+        )
+        source = _copy("sample.csv", tmp_path)
+        code, out, _err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 0
+        assert "(via fallback)" in out
+
+    @pytest.mark.parametrize("nom", ["vide.csv", "vide.html", "vide.txt"])
+    def test_source_vide_acceptee(
+        self,
+        nom: str,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(
+            markitdown_conv, "_load_markitdown", lambda: _MarkItDownSansTexte
+        )
+        source = tmp_path / nom
+        source.touch()
+        code, _out, _err = run_cli(capsys, monkeypatch, [str(source)])
+        assert code == 0
+        assert source.with_suffix(".md").read_text(encoding="utf-8").strip() == ""
