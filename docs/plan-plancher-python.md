@@ -19,7 +19,7 @@ ADR daté traçant la décision : plancher Python 3.10 = Ubuntu 22.04 LTS, outil
 
 ## Lot 2 — Garde-fou CI ✅
 
-**Fichier créé** : [`tests/test_pyproject.py`](../../tests/test_pyproject.py)
+**Fichier créé** : [`tests/test_pyproject.py`](../tests/test_pyproject.py)
 
 | ID | Critère | Statut |
 |----|---------|--------|
