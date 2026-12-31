@@ -3,48 +3,33 @@
 > Décision : le plancher Python reste à **3.10**, version fournie par **Ubuntu 22.04 LTS** (avant-dernière LTS).
 > Dernière LTS : Ubuntu 24.04 (Python 3.12). Prochaine LTS : Ubuntu 26.04.
 
----
-
-## Lot 1 — Documenter le choix (ADR)
-
-**Objectif** : tracer la décision d'architecture dans un ADR daté.
-
-**Fichier à créer** : `docs/architecture/adr-0001-plancher-python.md`
-
-**Contenu** :
-- Contexte : pourquoi 3.10 et pas 3.12
-- Décision : plancher = Python 3.10 = Ubuntu 22.04 LTS
-- Conséquences : outils dev en 3.11+, application en 3.10+
-- Date et statut
-
-**Validation** : le fichier existe, est daté, et référence les versions Ubuntu LTS.
-
-**Effort** : 0.5h
+**Statut** : ✅ Réalisé (2024-12-31)
 
 ---
 
-## Lot 2 — Garde-fou CI
+## Lot 1 — Documenter le choix (ADR) ✅
 
-**Objectif** : empêcher une montée accidentelle du plancher Python.
+**Fichier créé** : [`docs/architecture/adr-0001-plancher-python.md`](architecture/adr-0001-plancher-python.md)
 
-**Fichier à créer** : `tests/test_pyproject.py`
+ADR daté traçant la décision : plancher Python 3.10 = Ubuntu 22.04 LTS, outils dev en 3.11+.
 
-**Critères testables** :
+**Commit** : `839cf96`
 
-| ID | Critère | Test |
-|----|---------|------|
-| 2.1 | `requires-python` dans `pyproject.toml` ne dépasse pas `>=3.10` | Test unittest qui parse le TOML et compare |
-| 2.2 | Message d'erreur explicite si dépassement | Assertion avec message clair |
+---
 
-**Cas limites** :
-- Format `>=3.10` (attendu)
-- Format `>=3.10,<4.0` (acceptable)
-- Format `~=3.10` (acceptable)
-- Format `>=3.12` (doit échouer)
+## Lot 2 — Garde-fou CI ✅
 
-**Validation** : `python -m pytest tests/test_pyproject.py -v` → vert.
+**Fichier créé** : [`tests/test_pyproject.py`](../../tests/test_pyproject.py)
 
-**Effort** : 0.5h
+| ID | Critère | Statut |
+|----|---------|--------|
+| 2.1 | `requires-python` ne dépasse pas `>=3.10` | ✅ Test vert |
+| 2.2 | Message d'erreur explicite si dépassement | ✅ Assertion documentée |
+| 2.3 | Plancher reste au moins 3.10 (cohérence doc) | ✅ Test vert |
+
+**Validation** : `python3 -m pytest tests/test_pyproject.py -v` → 2 passed.
+
+**Commit** : `72a5c94`
 
 ---
 
@@ -53,3 +38,10 @@
 - Monter le plancher à 3.12 (décision contraire)
 - Modifier `tools/check.sh` (déjà en 3.11+ pour les outils dev, c'est voulu)
 - Modifier `install/install.sh` (déjà en 3.10+)
+
+## Note
+
+Test préexistant en échec sur cette machine (environnement) : 
+`tests/install/test_install.py::test_installation_recommande_zenity_si_absent` 
+— « python3 introuvable dans le PATH » quand le PATH est restreint pour simuler l'absence de zenity. 
+Sans lien avec ce plan ; à investiguer séparément.
