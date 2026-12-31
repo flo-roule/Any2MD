@@ -8,7 +8,7 @@ responsabilité bascule sur les convertisseurs suivants (fallback maison).
 from pathlib import Path
 from typing import Any, ClassVar
 
-from any2md.converters.base import BaseConverter, ConversionError
+from any2md.converters.base import BaseConverter, ConversionError, aucun_texte
 from any2md.detector import FileFormat
 
 
@@ -60,7 +60,8 @@ class MarkItDownConverter(BaseConverter):
         """Convertit via MarkItDown et écrit result.text_content en UTF-8.
 
         Toute exception est encapsulée dans ConversionError en conservant
-        le message d'origine.
+        le message d'origine. Un résultat sans texte (image sans exiftool,
+        PDF scanné…) est un échec : rien n'est écrit, la chaîne continue.
         """
         markitdown_cls = _load_markitdown()
         if markitdown_cls is None:
@@ -69,7 +70,11 @@ class MarkItDownConverter(BaseConverter):
             )
         try:
             result = markitdown_cls().convert(str(input_path))
+            if aucun_texte(input_path, result.text_content):
+                raise ConversionError(input_path, self.name, "aucun texte produit")
             output_path.write_text(result.text_content, encoding="utf-8")
+        except ConversionError:
+            raise
         except Exception as exc:
             raise ConversionError(input_path, self.name, str(exc)) from exc
         return str(output_path)

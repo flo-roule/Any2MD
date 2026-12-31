@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from any2md.converters.base import BaseConverter, ConversionError
+from any2md.converters.base import BaseConverter, ConversionError, aucun_texte
 from any2md.detector import FileFormat, detect_format
 
 _HEADING_TAGS = {f"h{level}": level for level in range(1, 7)}
@@ -377,15 +377,18 @@ class FallbackConverter(BaseConverter):
     def convert(self, input_path: Path, output_path: Path) -> str:
         """Dispatche selon le format détecté et écrit le résultat en UTF-8.
 
-        Formats non convertissables : le placeholder est ÉCRIT dans
-        output_path PUIS une ConversionError(placeholder=True) est levée —
+        Formats non convertissables, ou conversion sans texte : le placeholder
+        est ÉCRIT dans output_path PUIS une ConversionError(placeholder=True)
+        est levée —
         le fichier existe mais aucune conversion n'a eu lieu. La CLI en
         déduit le code 3 (conversion non disponible) au lieu d'un faux
         « Conversion réussie ».
         """
         file_format = detect_format(input_path)
+        copie = file_format in (FileFormat.TEXT, FileFormat.MARKDOWN)
+        content: str | None = None
         try:
-            if file_format in (FileFormat.TEXT, FileFormat.MARKDOWN):
+            if copie:
                 content = input_path.read_text(encoding="utf-8")
             elif file_format is FileFormat.CSV:
                 content = _csv_to_markdown(input_path)
@@ -393,7 +396,9 @@ class FallbackConverter(BaseConverter):
                 content = _json_to_markdown(input_path)
             elif file_format is FileFormat.HTML:
                 content = _html_to_markdown(input_path)
-            else:
+            # Une copie est fidèle, même faite d'espaces ; une conversion sans
+            # texte ne vaut pas mieux qu'un format non convertissable.
+            if content is None or (not copie and aucun_texte(input_path, content)):
                 output_path.write_text(
                     _placeholder(input_path, file_format), encoding="utf-8"
                 )

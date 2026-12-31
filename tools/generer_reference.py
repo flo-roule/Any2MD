@@ -73,7 +73,8 @@ ecrire(
     "formats.md",
     "# Formats reconnus\n\nMarkItDown est essayé d'abord, puis la conversion de secours. Si aucune n'aboutit :\n\n"
     "- format sans conversion de secours : Any2MD écrit un fichier d'attente et rend le code 3 ;\n"
-    "- format avec conversion de secours : rien n'est écrit, code 1.\n\n"
+    "- format avec conversion de secours : rien n'est écrit, code 1 ;\n"
+    "- fichier non vide dont aucun texte n'est tiré : fichier d'attente, code 3.\n\n"
     "« Confié à MarkItDown » dit ce que tente le code, pas la qualité du résultat : voir les\n"
     "[limites connues](../utilisateur.md#limites-connues)."
     f"\n\n{formats()}",
